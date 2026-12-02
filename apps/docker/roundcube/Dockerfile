@@ -1,9 +1,9 @@
 # Custom Roundcube Docker image with Mailvelope, calendar redirect, and custom plugins
 # Installs dependencies via Composer and copies plugin files from submodules.
 #
-# Build from repo root: docker buildx build -f apps/docker/roundcube/Dockerfile -t ghcr.io/myorg/mothertree-roundcube:latest .
+# To build from repo root: docker buildx build -f apps/docker/roundcube/Dockerfile -t ghcr.io/myorg/mothertree-roundcube:latest .
 
-FROM roundcube/roundcubemail:1.7.5-apache
+FROM roundcube/roundcubemail:1.7.7-apache
 
 ENV COMPOSER_ALLOW_SUPERUSER=1
 
