@@ -20,7 +20,7 @@
     - "{{ vars_file | default('ansible-vars.yml') }}"
 
   vars:
-    woodpecker_version: "{{ woodpecker_version_override | default('3.20.1') }}"
+    woodpecker_version: "{{ woodpecker_version_override | default('3.21.0') }}"
     plugin_git_version: "{{ plugin_git_version_override | default('2.12.1') }}"
     plugin_git_sha256: "356060a76a8eebecc65cdfd51e0e583a9aad17564030f64672dc4c5af8ed45c0"
     # CI toolchain. Each binary is pinned by version AND sha256: get_url only
