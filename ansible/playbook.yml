@@ -510,6 +510,18 @@
         - reload systemd
         - restart coturn
 
+    # -------------------------------------------------------------------
+    # Daily updates from every apt origin, with a reboot when required.
+    # turn_updates_window (HH:MM Pacific) comes from the infra config
+    # (turn.updates_window). A reboot drops relayed media for ~1 min; calls
+    # that can go peer-to-peer do not notice.
+    # -------------------------------------------------------------------
+    - name: Daily updates
+      import_tasks: tasks/unattended-upgrades.yml
+      vars:
+        uu_window: "{{ turn_updates_window | default('') }}"
+        uu_check: systemctl is-active --quiet coturn
+
   handlers:
     - name: reload systemd
       systemd:
@@ -557,36 +569,12 @@
         cache_valid_time: 3600
 
     # -------------------------------------------------------------------
-    # Unattended security upgrades
+    # Daily updates from every apt origin, with a reboot when required
+    # (ansible/tasks/unattended-upgrades.yml). headscale_updates_window
+    # (HH:MM Pacific) comes from the infra config (headscale.updates_window).
+    # The import is at the end of this play so the check below can rely on
+    # Headscale being configured.
     # -------------------------------------------------------------------
-    - name: Install unattended-upgrades
-      apt:
-        name: unattended-upgrades
-        state: present
-
-    - name: Enable automatic security updates
-      copy:
-        dest: /etc/apt/apt.conf.d/20auto-upgrades
-        content: |
-          APT::Periodic::Update-Package-Lists "1";
-          APT::Periodic::Unattended-Upgrade "1";
-          APT::Periodic::AutocleanInterval "7";
-        mode: '0644'
-
-    - name: Configure unattended-upgrades (security only)
-      copy:
-        dest: /etc/apt/apt.conf.d/50unattended-upgrades
-        content: |
-          Unattended-Upgrade::Allowed-Origins {
-              "${distro_id}:${distro_codename}-security";
-              "${distro_id}ESMApps:${distro_codename}-apps-security";
-              "${distro_id}ESM:${distro_codename}-infra-security";
-          };
-          Unattended-Upgrade::AutoFixInterruptedDpkg "true";
-          Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
-          Unattended-Upgrade::Remove-Unused-Dependencies "true";
-          Unattended-Upgrade::Automatic-Reboot "false";
-        mode: '0644'
 
     # -------------------------------------------------------------------
     # SSH hardening
@@ -1053,6 +1041,17 @@
           To register an operator (OIDC or CLI):
             headscale users create <username>
             headscale preauthkeys create --user operators --expiration 24h --tags tag:operator
+
+    # Reboot: the control plane is unreachable for ~1 min. Nodes keep their
+    # WireGuard sessions; postgres-prod's window comes later and its guard
+    # waits for this /health, so the two never go down together.
+    - name: Daily updates
+      import_tasks: tasks/unattended-upgrades.yml
+      vars:
+        uu_window: "{{ headscale_updates_window | default('') }}"
+        uu_check: >-
+          systemctl is-active --quiet headscale &&
+          curl -fsS --max-time 10 -o /dev/null {{ headscale_url }}/health
 
   handlers:
     - name: reload systemd
@@ -1641,6 +1640,28 @@
 
           Connect from PgBouncer or operator:
             psql -h {{ tailscale_ip.stdout }} -U <role> -d <database>
+
+    # -------------------------------------------------------------------
+    # Daily updates from every apt origin (incl. PGDG minor releases, which
+    # restart PostgreSQL), with a reboot when required. Every app goes down
+    # for the restart/reboot, so:
+    #   * window: postgres_updates_window (infra config
+    #     postgresql.updates_window), the latest of the env's VM windows;
+    #   * guard: Headscale must answer /health before anything starts and
+    #     again before a reboot. PgBouncer reaches this VM over the tailnet;
+    #     a restarted tailscaled with no control plane would cut it off;
+    #   * no new major: PostgreSQL majors above pg_version are pinned out.
+    # In devhome-pg (a container) there is no window: the box updates it.
+    # -------------------------------------------------------------------
+    - name: Daily updates
+      import_tasks: tasks/unattended-upgrades.yml
+      vars:
+        uu_window: "{{ postgres_updates_window | default('') }}"
+        uu_pg_major: "{{ pg_version }}"
+        uu_guard: "curl -fsS --max-time 10 -o /dev/null {{ headscale_url }}/health"
+        uu_check: >-
+          pg_isready -q &&
+          tailscale status --json | grep '"BackendState": *"Running"' >/dev/null
 
   handlers:
     - name: reload systemd

@@ -32,7 +32,9 @@
     devhome_wifi_iface: ""         # optional fallback; empty = no WiFi config. Never with devhome_vlan_id
     devhome_wifi_ssid: ""
     devhome_wifi_password: ""
-    devhome_reboot_time: "04:30"   # local time for unattended-upgrades reboots
+    # devhome_updates_window: "HH:MM" US Pacific (required, set in the private
+    # ansible-vars.yml): the box's daily update + reboot window, which also
+    # updates devhome-pg and devhome-ci (see the updates section below).
   handlers:
     - name: reload ssh
       ansible.builtin.systemd:
@@ -235,27 +237,41 @@
       when: (_vgfree.stdout.split()[1] | int) > 1073741824   # > 1 GiB free
 
     # ── updates ───────────────────────────────────────────────────────────
-    - name: unattended-upgrades installed
-      ansible.builtin.apt:
-        name: unattended-upgrades
-        state: present
-
-    - name: Daily unattended security upgrades
-      ansible.builtin.copy:
-        dest: /etc/apt/apt.conf.d/20auto-upgrades
-        content: |
-          APT::Periodic::Update-Package-Lists "1";
-          APT::Periodic::Unattended-Upgrade "1";
-        mode: "0644"
-
-    # The distro default is security-only origins. This file only adds the
-    # reboot, so a patched kernel or libc is actually used, at a fixed quiet hour.
-    - name: Reboot after upgrades that need it
-      ansible.builtin.copy:
-        dest: /etc/apt/apt.conf.d/52devhome-reboot
-        content: |
-          // Managed by devhome/ansible/host-base.yml
-          Unattended-Upgrade::Automatic-Reboot "true";
-          Unattended-Upgrade::Automatic-Reboot-WithUsers "true";
-          Unattended-Upgrade::Automatic-Reboot-Time "{{ devhome_reboot_time }}";
-        mode: "0644"
+    # Every origin (Ubuntu, Docker, Tailscale excepted), daily at
+    # devhome_updates_window, then a reboot if one is required. The box drives
+    # devhome-pg and devhome-ci (uu_children: they have no timer of their
+    # own), so the whole machine has ONE maintenance window:
+    #   guard  CI idle: woodpecker-agent in devhome-ci has no live child
+    #          process (waits up to 2 h, then skips the day);
+    #   pre    stop woodpecker-agent, so no job starts while PostgreSQL,
+    #          dockerd (k3d, both containers) or the box itself restart;
+    #   post   start it again and wait until it has registered (the stale
+    #          AgentID trap is a double restart, not a single start).
+    # A reboot skips post: the agent unit is enabled and starts on boot.
+    - name: Daily updates (box, devhome-pg, devhome-ci)
+      ansible.builtin.import_tasks: ../../ansible/tasks/unattended-upgrades.yml
+      vars:
+        uu_window: "{{ devhome_updates_window }}"
+        uu_children: [devhome-pg, devhome-ci]
+        uu_guard: |
+          # No container yet (first bring-up): nothing to wait for.
+          [ -n "$(docker ps -q -f name='^devhome-ci$' -f status=running)" ] || exit 0
+          # A running step is a live child of the agent (local backend). The
+          # agent does not reap finished steps, so zombies (state Z) are not
+          # counted.
+          docker exec devhome-ci sh -c '
+            pid=$(systemctl show -p MainPID --value woodpecker-agent)
+            [ "$pid" = 0 ] || ! pgrep -P "$pid" -r R,S,D,T >/dev/null'
+        uu_pre: |
+          if [ -n "$(docker ps -q -f name='^devhome-ci$' -f status=running)" ]; then
+            docker exec devhome-ci systemctl stop woodpecker-agent
+          fi
+        uu_post: |
+          [ -n "$(docker ps -q -f name='^devhome-ci$' -f status=running)" ] || exit 0
+          docker exec devhome-ci systemctl start woodpecker-agent
+          for _ in $(seq 1 24); do
+            docker exec devhome-ci /usr/local/bin/woodpecker-agent-stable && exit 0
+            sleep 5
+          done
+          echo "woodpecker-agent did not settle after the update window" >&2
+          exit 1

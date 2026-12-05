@@ -15,10 +15,19 @@
 #   Fingerprint: 2596 A99E AAB3 3821 893C  0A79 458C A832 957F 5868
 #   Same key file for every Ubuntu and Debian release.
 #
-# The package itself is not pinned: apt verifies it against that key, and
-# upgrades come through unattended-upgrades / apt like any other package. A
-# host that holds tailscale (apt-mark hold, e.g. headscale-prod) keeps its
-# version: state=present never upgrades.
+# The package version IS pinned (_tailscale_version below) and held. Every VM,
+# container and K8s sidecar image (tailscale/tailscale:vX.Y.Z) must run the
+# same release: on 2026-12-03 one node auto-upgraded to 1.106 and stopped
+# completing WireGuard handshakes with its 1.104 peers. Renovate moves this
+# pin with the sidecar images (same dep, tailscale/tailscale, group
+# tailscale-mesh), and unattended-upgrades blacklists the package
+# (ansible/tasks/unattended-upgrades.yml), so the version changes only when
+# that PR merges and this task runs.
+#
+# Changing the version restarts tailscaled, which drops an SSH session that
+# runs over the tailnet (how manage_infra reaches the VMs) in the middle of
+# dpkg. A change therefore runs in a detached systemd unit and the play waits
+# for the connection to come back.
 
 - name: Tailscale is only installed this way on Debian/Ubuntu
   ansible.builtin.assert:
@@ -46,9 +55,59 @@
     mode: "0644"
   register: _tailscale_apt_source
 
-- name: Install Tailscale
+- name: Tailscale version (Renovate, tailscale-mesh group with the sidecar images)
+  ansible.builtin.set_fact:
+    _tailscale_version: "1.104.7"
+
+- name: Refresh package lists for Tailscale
   ansible.builtin.apt:
-    name: tailscale
-    state: present
     update_cache: true
     cache_valid_time: "{{ 0 if _tailscale_apt_source.changed else 3600 }}"
+
+- name: Installed Tailscale version
+  ansible.builtin.command: dpkg-query -W -f=${Status}|${Version} tailscale
+  register: _tailscale_installed
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Install Tailscale {{ _tailscale_version }} (first install)
+  ansible.builtin.apt:
+    name: "tailscale={{ _tailscale_version }}"
+    state: present
+  when: "'install ok installed' not in _tailscale_installed.stdout"
+
+- name: Move Tailscale to {{ _tailscale_version }} (detached; tailscaled restarts)
+  ansible.builtin.command: >-
+    systemd-run --unit=mt-tailscale-pin-{{ ansible_date_time.epoch | default(lookup('pipe', 'date +%s')) }}
+    --collect
+    /bin/sh -c 'apt-get install -y -q --allow-downgrades --allow-change-held-packages
+    -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold
+    tailscale={{ _tailscale_version }}'
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  when:
+    - "'install ok installed' in _tailscale_installed.stdout"
+    - (_tailscale_installed.stdout.split('|') | last) != _tailscale_version
+
+- name: Wait for the host to answer again after the Tailscale change
+  ansible.builtin.wait_for_connection:
+    delay: 20
+    timeout: 300
+  when:
+    - "'install ok installed' in _tailscale_installed.stdout"
+    - (_tailscale_installed.stdout.split('|') | last) != _tailscale_version
+
+- name: Tailscale is at the pinned version
+  ansible.builtin.command: dpkg-query -W -f=${Version} tailscale
+  register: _tailscale_now
+  changed_when: false
+  check_mode: false
+  until: _tailscale_now.stdout == _tailscale_version
+  retries: 30
+  delay: 10
+
+- name: Hold Tailscale at the pinned version
+  ansible.builtin.dpkg_selections:
+    name: tailscale
+    selection: hold
