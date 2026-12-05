@@ -218,6 +218,15 @@
     },
     {
       "customType": "regex",
+      "description": "Beszel agent version in devhome/ansible/box.yml",
+      "managerFilePatterns": ["/^devhome/ansible/box\\.yml$/"],
+      "matchStrings": ["beszel_agent_version:\\s*[\"'](?<currentValue>\\d+(?:\\.\\d+)*)[\"']"],
+      "depNameTemplate": "henrygd/beszel",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.+)$",
+    },
+    {
+      "customType": "regex",
       "description": "Woodpecker version in ci/ansible/playbook.yml",
       "managerFilePatterns": ["/^ci/ansible/playbook\\.yml$/"],
       "matchStrings": ["woodpecker_version_override \\| default\\('(?<currentValue>\\d+(?:\\.\\d+)*)'\\)"],
@@ -415,6 +424,13 @@
       "description": "Tailscale sidecars (pgbouncer, router, metrics bridges) share one dep — Renovate already merges them into one PR; flag it",
       "matchPackageNames": ["tailscale/tailscale", "juanfont/headscale"],
       "groupName": "tailscale-mesh",
+    },
+    {
+      "description": "Beszel agent upgrade is applied by re-running devhome/ansible/box.yml, not by merge",
+      "matchPackageNames": ["henrygd/beszel"],
+      "prBodyNotes": [
+        "Before merging, set `beszel_agent_sha256` in devhome/ansible/box.yml to the new beszel-agent_linux_amd64_glibc.tar.gz hash from the release's checksums.txt: the playbook verifies against that pin and fails on a mismatch. Merging does NOT upgrade the devhome box; re-run `devhome/ansible/box.yml --tags beszel` (see devhome/README.md).",
+      ],
     },
     {
       "description": "Woodpecker upgrade is applied by re-running ci/ansible/playbook.yml on the CI host, not by merge",

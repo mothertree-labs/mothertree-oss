@@ -38,6 +38,14 @@
     k3s_image: "rancher/k3s:v1.36.6-k3s1"
     devhome_upstream_dns: ["1.1.1.1", "8.8.8.8"]
     devhome_dns_passthrough: []
+    # Beszel monitoring agent (tasks/beszel-agent.yml). Off unless the private
+    # vars enable it and give the hub's public key and address.
+    devhome_beszel_enabled: false
+    devhome_beszel_port: 45876
+    beszel_agent_version: "0.21.2"
+    # sha256 of beszel-agent_linux_amd64_glibc.tar.gz for that version (from the
+    # release's checksums.txt). Update it together with the version.
+    beszel_agent_sha256: "55e2b860b681bbabb647b34c415580c95365e76db05ab70832ce0abd8a89f788"
     vm_containers:
       # Every path a nested daemon writes layers to must be a host bind mount
       # (overlay on the container's own overlay root fails): Docker 29 keeps
@@ -164,6 +172,12 @@
       ansible.builtin.systemd:
         daemon_reload: true
       when: _docker_dns_dropin.changed
+
+    # After Docker (the agent's user joins the docker group).
+    - name: Beszel monitoring agent
+      ansible.builtin.import_tasks: tasks/beszel-agent.yml
+      when: devhome_beszel_enabled | bool
+      tags: [beszel]
 
     - name: Install Tailscale (signed apt repository, pinned key)
       ansible.builtin.import_tasks: ../../ansible/tasks/tailscale-apt.yml
