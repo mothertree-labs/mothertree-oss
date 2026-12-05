@@ -75,7 +75,7 @@
   ansible.builtin.apt:
     name: "tailscale={{ _tailscale_version }}"
     state: present
-  when: "'install ok installed' not in _tailscale_installed.stdout"
+  when: "' ok installed|' not in _tailscale_installed.stdout"
 
 - name: Move Tailscale to {{ _tailscale_version }} (detached; tailscaled restarts)
   ansible.builtin.command: >-
@@ -87,7 +87,7 @@
   environment:
     DEBIAN_FRONTEND: noninteractive
   when:
-    - "'install ok installed' in _tailscale_installed.stdout"
+    - "' ok installed|' in _tailscale_installed.stdout"
     - (_tailscale_installed.stdout.split('|') | last) != _tailscale_version
 
 - name: Wait for the host to answer again after the Tailscale change
@@ -95,7 +95,7 @@
     delay: 20
     timeout: 300
   when:
-    - "'install ok installed' in _tailscale_installed.stdout"
+    - "' ok installed|' in _tailscale_installed.stdout"
     - (_tailscale_installed.stdout.split('|') | last) != _tailscale_version
 
 - name: Tailscale is at the pinned version
