@@ -1051,7 +1051,7 @@
         uu_window: "{{ headscale_updates_window | default('') }}"
         uu_check: >-
           systemctl is-active --quiet headscale &&
-          curl -fsS --max-time 10 -o /dev/null {{ headscale_url }}/health
+          curl -fsS --max-time 10 -o /dev/null {{ (headscale_url ~ '/health') | quote }}
 
   handlers:
     - name: reload systemd
@@ -1658,7 +1658,7 @@
       vars:
         uu_window: "{{ postgres_updates_window | default('') }}"
         uu_pg_major: "{{ pg_version }}"
-        uu_guard: "curl -fsS --max-time 10 -o /dev/null {{ headscale_url }}/health"
+        uu_guard: "curl -fsS --max-time 10 -o /dev/null {{ (headscale_url ~ '/health') | quote }}"
         uu_check: >-
           pg_isready -q &&
           tailscale status --json | grep '"BackendState": *"Running"' >/dev/null

@@ -17,7 +17,7 @@
 # no timer and no reboot: the host they run on updates them first, inside its
 # own window (uu_children on the box), and its reboot restarts them.
 #
-# What never moves on its own (named exceptions, see the reply in the PR):
+# What never moves on its own (the named exceptions):
 #   * tailscale: Package-Blacklist. Every node and the K8s sidecar images
 #     must run the same version (a lone 1.106 node stopped WireGuard
 #     handshakes with 1.104 peers, 2026-12-03). It moves when Renovate bumps
