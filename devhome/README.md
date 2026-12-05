@@ -120,6 +120,25 @@ Each tenant's Stalwart and JVB ports must be listed in **three places**:
 The periscope reaches the box over the tailnet, so the home router needs no
 port forwards.
 
+## Optional: Beszel monitoring agent
+
+`box.yml` can install a [Beszel](https://beszel.dev) agent for an operator's
+own Beszel hub (`tasks/beszel-agent.yml`, tag `beszel`). It is off unless the
+private vars set `devhome_beszel_enabled: true` and `devhome_beszel_hub_key`
+(the hub's public SSH key). The hub dials the box on TCP 45876
+(`devhome_beszel_port`); the agent never connects out. The version is pinned
+(`beszel_agent_version`, moved by Renovate) and never self-updates. Apply a
+change with `ansible-playbook … devhome/ansible/box.yml --tags beszel`.
+
+The `beszel` user is in `docker` for container stats, which is root-equivalent
+on this box. It is deliberately not in `disk` (raw block-device access would
+expose every secret on disk and would only add S.M.A.R.T. data) and not in
+`systemd-journal`. The agent listens on every interface, but systemd's per-unit
+IP filter (`IPAddressAllow`) drops traffic from anything except the hub's
+address (`devhome_beszel_hub_ip`) and loopback, so the docker networks (CI) and
+the tailnet cannot reach it. The tarball's sha256 is pinned next to the version
+(`beszel_agent_sha256`); a version bump must update both.
+
 ## Home network isolation
 
 The box runs PR code as root (CI) and holds deploy secrets, so it is kept away

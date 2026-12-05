@@ -1,0 +1,153 @@
+---
+# Beszel agent on the devhome box (opt-in: devhome_beszel_enabled).
+#
+# Read-only host metrics (CPU, memory, disk, temperatures, network) and Docker
+# container stats for an operator's own Beszel hub. The hub dials the agent in
+# SSH mode on devhome_beszel_port and authenticates with its key; the agent
+# never connects out. Hub key and enablement live in the private vars.
+#
+# Pinned, no auto-update: the version moves only when beszel_agent_version
+# moves here (Renovate) and this playbook is re-run (`--tags beszel`).
+#
+# Privileges: the `beszel` user is in `docker` (container stats through the
+# socket, which is root-equivalent on this box) and deliberately NOT in
+# `disk` (raw block-device access = every secret on disk; it only buys
+# S.M.A.R.T. data). The binary is root-owned so the service cannot replace it.
+#
+# Reachability: the agent listens on every interface (the box's LAN address
+# comes from DHCP), and systemd's per-unit IP filter (IPAddressDeny/Allow, eBPF
+# on the unit's cgroup) drops every packet that is not from the hub or
+# loopback. That covers the docker networks (CI runs PR code as root) and the
+# tailnet, and unlike an iptables rule it cannot be reordered by docker or
+# tailscaled rewriting their chains.
+#
+# Integrity: the tarball's sha256 is pinned in box.yml (beszel_agent_sha256),
+# not fetched from the same release it verifies. A version bump must update it.
+- name: Beszel agent - validate inputs
+  ansible.builtin.assert:
+    that:
+      - devhome_beszel_hub_key | default('') is match('^ssh-ed25519 [A-Za-z0-9+/=]+$')
+      - devhome_beszel_hub_ip | default('') is match('^([0-9]{1,3}\.){3}[0-9]{1,3}$')
+      - devhome_beszel_port | int > 0
+      - beszel_agent_version is match('^[0-9]+\.[0-9]+\.[0-9]+$')
+      - beszel_agent_sha256 is match('^[a-f0-9]{64}$')
+    fail_msg: >-
+      devhome_beszel_enabled is set: devhome_beszel_hub_key (the hub's ssh-ed25519
+      public key), devhome_beszel_hub_ip (the only address allowed to connect),
+      devhome_beszel_port and beszel_agent_sha256 (of the pinned tarball) are required
+
+- name: Beszel agent - system user (docker only, no disk)
+  ansible.builtin.user:
+    name: beszel
+    system: true
+    create_home: false
+    home: /nonexistent
+    shell: /bin/false
+    groups: [docker]
+    append: false
+  register: _beszel_user
+
+- name: Beszel agent - install directory
+  ansible.builtin.file:
+    path: /opt/beszel-agent
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Beszel agent - download release (checksum-verified)
+  ansible.builtin.get_url:
+    url: "https://github.com/henrygd/beszel/releases/download/v{{ beszel_agent_version }}/beszel-agent_linux_amd64_glibc.tar.gz"
+    checksum: "sha256:{{ beszel_agent_sha256 }}"
+    dest: "/opt/beszel-agent/beszel-agent_{{ beszel_agent_version }}_linux_amd64_glibc.tar.gz"
+    owner: root
+    group: root
+    mode: "0644"
+  register: _beszel_download
+
+- name: Beszel agent - unpack binary
+  ansible.builtin.unarchive:
+    src: "{{ _beszel_download.dest }}"
+    dest: /opt/beszel-agent
+    remote_src: true
+    include: [beszel-agent]
+    owner: root
+    group: root
+    mode: "0755"
+  # In --check the tarball was not really downloaded.
+  when: _beszel_download.changed and not ansible_check_mode
+  register: _beszel_unpack
+
+# The installer left the binary owned by `beszel`; unarchive only runs on a new
+# download, so pin ownership every run.
+- name: Beszel agent - binary is root-owned
+  ansible.builtin.file:
+    path: /opt/beszel-agent/beszel-agent
+    owner: root
+    group: root
+    mode: "0755"
+
+# The upstream installer can add a daily root updater that replaces the binary
+# (beszel-agent-update.{service,timer}); it would defeat the pin. Never present.
+- name: Beszel agent - no self-update timer
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/beszel-agent-update.timer
+    - /etc/systemd/system/beszel-agent-update.service
+    - /etc/systemd/system/timers.target.wants/beszel-agent-update.timer
+  register: _beszel_updater
+
+- name: Beszel agent - systemd unit
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/beszel-agent.service
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by devhome/ansible/tasks/beszel-agent.yml
+      [Unit]
+      Description=Beszel Agent Service
+      Wants=network-online.target
+      After=network-online.target
+
+      [Service]
+      Environment="LISTEN={{ devhome_beszel_port }}"
+      Environment="KEY={{ devhome_beszel_hub_key }}"
+      ExecStart=/opt/beszel-agent/beszel-agent
+      User=beszel
+      Restart=on-failure
+      RestartSec=5
+      StateDirectory=beszel-agent
+
+      # Only the hub (and loopback) may talk to the agent, in either direction.
+      IPAddressDeny=any
+      IPAddressAllow=localhost {{ devhome_beszel_hub_ip }}
+
+      KeyringMode=private
+      LockPersonality=yes
+      NoNewPrivileges=yes
+      ProtectClock=yes
+      ProtectHome=read-only
+      ProtectHostname=yes
+      ProtectKernelLogs=yes
+      ProtectSystem=strict
+      PrivateTmp=yes
+      RemoveIPC=yes
+      RestrictSUIDSGID=true
+      ProtectControlGroups=yes
+      RestrictNamespaces=yes
+      RestrictRealtime=yes
+      UMask=0077
+
+      [Install]
+      WantedBy=multi-user.target
+  register: _beszel_unit
+
+- name: Beszel agent - enabled and running
+  ansible.builtin.systemd:
+    name: beszel-agent
+    enabled: true
+    state: "{{ 'restarted' if (_beszel_user.changed or _beszel_unpack.changed or _beszel_unit.changed) else 'started' }}"
+    daemon_reload: "{{ _beszel_unit.changed or _beszel_updater.changed }}"
