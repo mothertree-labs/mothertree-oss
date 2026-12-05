@@ -1786,6 +1786,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   five months. The next `deploy_infra` mints a `tag:monitoring` key and
   restarts the bridge; the subnet-router Secrets (same dead key, alive only
   thanks to their fixed-name state Secret) are repaired the same way (#613).
+- **devbox: secret placeholders that carry a trailing comment were never
+  replaced.** `gen_tenant_secrets` in `scripts/devbox` normalized every
+  placeholder to the marker `R` and then rewrote it line by line with an
+  end-anchored match, but the template documents some placeholders with a
+  comment (`encryption_key: "PLACEHOLDER_MAS_ENCRYPTION_KEY_64_HEX"  # openssl
+  rand -hex 32`), so those lines end in the comment and kept a literal `"R"`.
+  The guard that should have caught it (`grep -qE '(: "?R"?$)|PLACEHOLDER'`) is
+  anchored the same way and stayed silent, so `devbox up` failed later, deep in
+  `deploy-mas.sh`, with `mas.encryption_key must be 32 bytes, hex-encoded`
+  (and `oidc.mas_client_secret` went out empty). Both the rewrite and the guard
+  now allow trailing content, and the two MAS fields that
+  `apps/deploy-mas.sh` requires at exactly 64 hex characters get 32 random
+  bytes instead of the generic 24.
 
 ## [0.9.3] - 2026-03-13
 
