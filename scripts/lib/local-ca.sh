@@ -176,9 +176,13 @@ _mt_system_ca_roots() {
 }
 
 # mt_local_ca_trust <manifest-file> <container> <env-var>... — edit a rendered
-# Deployment manifest in place: mount ConfigMap $MT_LOCAL_CA_CONFIGMAP at
+# Deployment or Job manifest in place: mount ConfigMap $MT_LOCAL_CA_CONFIGMAP at
 # $MT_LOCAL_CA_MOUNT in <container> and set each <env-var> to the CA file
 # (e.g. AWS_CA_BUNDLE for boto3). Fails if the container is not found.
+# Jobs share the template shape (.spec.template.spec) and are affected by the
+# same problem: a one-shot Job that reaches a devbox HTTPS name with the bundled
+# roots fails verification, and its env is derived from a source manifest rather
+# than from the live Deployment, so the backend's own CA mount does not cover it.
 mt_local_ca_trust() {
   local file="${1:?manifest file required}" container="${2:?container name required}"
   shift 2
@@ -188,13 +192,13 @@ mt_local_ca_trust() {
     [[ "$var" =~ ^[A-Z_][A-Z0-9_]*$ ]] || { print_error "mt_local_ca_trust: invalid env var name '$var'"; return 1; }
   done
   # eval-all: one count across every document (plain yq prints one per document).
-  if [ "$(C="$container" yq ea '[select(.kind == "Deployment") | .spec.template.spec.containers[] | select(.name == strenv(C))] | length' "$file")" != "1" ]; then
-    print_error "mt_local_ca_trust: no single container '$container' in a Deployment in $file"
+  if [ "$(C="$container" yq ea '[select(.kind == "Deployment" or .kind == "Job") | .spec.template.spec.containers[] | select(.name == strenv(C))] | length' "$file")" != "1" ]; then
+    print_error "mt_local_ca_trust: no single container '$container' in a Deployment or Job in $file"
     return 1
   fi
   C="$container" CM="$MT_LOCAL_CA_CONFIGMAP" MP="$MT_LOCAL_CA_MOUNT" yq -i '
-    (select(.kind == "Deployment") | .spec.template.spec.volumes) += [{"name": "mt-local-ca", "configMap": {"name": strenv(CM)}}] |
-    (select(.kind == "Deployment") | .spec.template.spec.containers[] | select(.name == strenv(C)) | .volumeMounts) += [{"name": "mt-local-ca", "mountPath": strenv(MP), "readOnly": true}]
+    (select(.kind == "Deployment" or .kind == "Job") | .spec.template.spec.volumes) += [{"name": "mt-local-ca", "configMap": {"name": strenv(CM)}}] |
+    (select(.kind == "Deployment" or .kind == "Job") | .spec.template.spec.containers[] | select(.name == strenv(C)) | .volumeMounts) += [{"name": "mt-local-ca", "mountPath": strenv(MP), "readOnly": true}]
   ' "$file"
   local val
   for var in "$@"; do
@@ -204,7 +208,7 @@ mt_local_ca_trust() {
       *) val="$MT_LOCAL_CA_MOUNT/ca.crt" ;;
     esac
     C="$container" V="$var" F="$val" yq -i '
-      (select(.kind == "Deployment") | .spec.template.spec.containers[] | select(.name == strenv(C)) | .env) += [{"name": strenv(V), "value": strenv(F)}]
+      (select(.kind == "Deployment" or .kind == "Job") | .spec.template.spec.containers[] | select(.name == strenv(C)) | .env) += [{"name": strenv(V), "value": strenv(F)}]
     ' "$file"
   done
 }
