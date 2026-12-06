@@ -1027,11 +1027,12 @@
           delay: 5
           changed_when: false
 
-    # ── Unattended security upgrades ───────────────────────────────
-    # Shared with the other devhome machines. No reboot: devhome-ci is a
-    # container on the box's kernel, which host-base.yml reboots for kernel fixes.
-    - name: Unattended security upgrades
-      ansible.builtin.import_tasks: ../../devhome/ansible/tasks/unattended-upgrades.yml
+    # ── Daily updates ─────────────────────────────────────────────
+    # Every origin (ansible/tasks/unattended-upgrades.yml). In devhome-ci, a
+    # container, there is no timer and no reboot: the box updates it in its
+    # own window, with woodpecker-agent stopped (devhome/ansible/host-base.yml).
+    - name: Daily updates (driven by the box)
+      ansible.builtin.import_tasks: ../../ansible/tasks/unattended-upgrades.yml
 
   handlers:
     - name: Restart Docker

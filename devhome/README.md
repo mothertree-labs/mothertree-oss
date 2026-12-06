@@ -76,7 +76,8 @@ periscope on its tailnet address (the periscope's public SSH is limited to
 2. **Box base OS:** install Ubuntu 24.04 with the operator account and its SSH
    key, then `ansible-playbook -i … --ask-become-pass devhome/ansible/host-base.yml`
    (passwordless sudo, keys-only SSH, wired netplan, optionally on a VLAN,
-   root LV grown to the disk, unattended upgrades with a 04:30 reboot). The
+   root LV grown to the disk, daily updates in `devhome_updates_window`; see
+   "Updates" below). The
    netplan apply drops the LAN for up to ~90 s while DHCP/ARP settle.
 3. **Box, first pass:** `ansible-playbook -i … devhome/ansible/box.yml`. It
    joins the tailnet and prints the box's tailnet IP. Set `box_tailscale_ip`.
@@ -197,7 +198,36 @@ sudo systemd-run --unit=devhome-net-watchdog --collect bash -c '
 sudo touch /run/devhome-net-ok && sudo rm -f /root/netplan-prev.tgz
 ```
 
-Don't start this near the unattended-upgrades reboot time (`devhome_reboot_time`):
+Don't start this near the box's update window (`devhome_updates_window`):
 a reboot inside the window kills the watchdog without restoring. If the
 watchdog does roll back, the box is on its previous network again, which may be
 the un-isolated LAN; check `ip -br a` before trusting the isolation.
+
+## Updates
+
+Every devhome machine installs every pending update from every apt origin it
+has, once a day, through `ansible/tasks/unattended-upgrades.yml` (shared with
+the external VMs). `mt-updates.timer` fires at the host's window, given in US
+Pacific time (`OnCalendar=… America/Los_Angeles`, so DST-correct on these UTC
+hosts), and runs `/usr/local/sbin/mt-updates`. The stock
+`apt-daily-upgrade.timer` is masked. Windows are private vars in
+`config/platform/devhome/ansible-vars.yml`: `devhome_updates_window` (the box)
+and `periscope_updates_window`.
+
+* **One window for the box and its containers.** devhome-pg and devhome-ci
+  have no timer of their own. The box's run waits until CI is idle (no live
+  child of `woodpecker-agent`, up to 2 h, else it skips the day), stops the
+  agent, updates devhome-pg, devhome-ci and then itself (Docker included,
+  which restarts k3d and both containers), reboots if a package requires it,
+  and otherwise starts the agent again and waits for it to register.
+* **Origins** are read from `apt-cache policy` on every run
+  (`/etc/apt/apt.conf.d/51mothertree-origins`), so a repo added later is
+  followed from its first day.
+* **Never moved by the daily run:** `tailscale` (pinned in
+  `ansible/tasks/tailscale-apt.yml` and held; Renovate moves the pin with the
+  sidecar images) and PostgreSQL majors above `pg_version` (apt pin -1).
+* **Status:** `journalctl -t mt-updates`, `systemctl status mt-updates`; a
+  skipped or failed day leaves the unit failed (`systemctl --failed`).
+* **Run it now:** `sudo systemctl start mt-updates` (the guard still applies).
+  Acceptance check: `sudo unattended-upgrade --dry-run -d` selects every
+  package `apt list --upgradable` shows except `tailscale`.

@@ -201,6 +201,14 @@ _mt_infra_load_env_config() {
     TURN_TAILSCALE_IP=$(yq '.turn.tailscale_ip // ""' "$infra_config")
     export TURN_TAILSCALE_IP
 
+    # Daily update windows of the external VMs (HH:MM, US Pacific), passed to
+    # Ansible (ansible/tasks/unattended-upgrades.yml). Ansible fails a VM that
+    # has none; containers (devhome-pg) are updated by their host instead.
+    TURN_UPDATES_WINDOW=$(yq '.turn.updates_window // ""' "$infra_config")
+    HEADSCALE_UPDATES_WINDOW=$(yq '.headscale.updates_window // ""' "$infra_config")
+    POSTGRES_UPDATES_WINDOW=$(yq '.postgresql.updates_window // ""' "$infra_config")
+    export TURN_UPDATES_WINDOW HEADSCALE_UPDATES_WINDOW POSTGRES_UPDATES_WINDOW
+
     # Outbound mail smart host WITHOUT auth (devhome: the periscope's Postfix,
     # because the home ISP blocks outbound 25). It authorizes by source address,
     # so it must be a mesh address: a public host would make this an

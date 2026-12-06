@@ -788,6 +788,17 @@ EOF
         echo "turn_tailscale_auth_key: \"${TAILSCALE_AUTHKEY_TURN}\"" >> "$TEMP_EXTRA_VARS"
       fi
 
+      # Daily update windows (HH:MM Pacific; ansible/tasks/unattended-upgrades.yml)
+      if [ -n "${TURN_UPDATES_WINDOW:-}" ]; then
+        echo "turn_updates_window: \"${TURN_UPDATES_WINDOW}\"" >> "$TEMP_EXTRA_VARS"
+      fi
+      if [ -n "${HEADSCALE_UPDATES_WINDOW:-}" ]; then
+        echo "headscale_updates_window: \"${HEADSCALE_UPDATES_WINDOW}\"" >> "$TEMP_EXTRA_VARS"
+      fi
+      if [ -n "${POSTGRES_UPDATES_WINDOW:-}" ]; then
+        echo "postgres_updates_window: \"${POSTGRES_UPDATES_WINDOW}\"" >> "$TEMP_EXTRA_VARS"
+      fi
+
       # Postfix relay — MX hostname for Certbot TLS cert
       echo "mx_mail_host_fqdn: \"${MX_MAIL_HOST_FQDN}\"" >> "$TEMP_EXTRA_VARS"
 
