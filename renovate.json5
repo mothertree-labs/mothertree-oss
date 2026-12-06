@@ -217,6 +217,17 @@
       "extractVersionTemplate": "^v(?<version>\\d+\\.\\d+\\.\\d+)$",
     },
     {
+      // Same dep as the sidecar images (tailscale/tailscale:vX.Y.Z), so the
+      // tailscale-mesh group / weekly batch moves hosts and sidecars together.
+      "customType": "regex",
+      "description": "Tailscale apt version pinned on every host in ansible/tasks/tailscale-apt.yml",
+      "managerFilePatterns": ["/^ansible/tasks/tailscale-apt\\.yml$/"],
+      "matchStrings": ["_tailscale_version:\\s*[\"'](?<currentValue>\\d+\\.\\d+\\.\\d+)[\"']"],
+      "depNameTemplate": "tailscale/tailscale",
+      "datasourceTemplate": "docker",
+      "extractVersionTemplate": "^v(?<version>\\d+\\.\\d+\\.\\d+)$",
+    },
+    {
       "customType": "regex",
       "description": "Beszel agent version in devhome/ansible/box.yml",
       "managerFilePatterns": ["/^devhome/ansible/box\\.yml$/"],

@@ -321,9 +321,8 @@ gen_tenant_secrets() {
   # other. Template lines may document their generator with a trailing comment
   # (`encryption_key: "PLACEHOLDER…" # openssl rand -hex 32`), so the value is
   # not the end of the line.
-  local n i line key val marker_re
+  local line key val marker_re
   marker_re='^([[:space:]]*[A-Za-z0-9_.-]+:[[:space:]]+)"?R"?([[:space:]]*(#.*)?)$'
-  n=$(grep -cE "$marker_re" "$out.tmp" || true)
   : > "$out"
   while IFS= read -r line; do
     if [[ $line =~ $marker_re ]]; then

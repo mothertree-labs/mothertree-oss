@@ -1799,6 +1799,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   now allow trailing content, and the two MAS fields that
   `apps/deploy-mas.sh` requires at exactly 64 hex characters get 32 random
   bytes instead of the generic 24.
+- **devbox: two Docs clients of local-CA HTTPS were never given the CA.**
+  `deploy-docs.sh` mounted `mt-local-ca` into the backend container only, so the
+  two other consumers that reach a devbox name over TLS failed verification:
+  - `docs-yhub` fetches the backend JWKS at `${COLLABORATION_BACKEND_BASE_URL}`
+    to authenticate every websocket upgrade. Node answered
+    `UNABLE_TO_VERIFY_LEAF_SIGNATURE`, so yhub denied the upgrade with
+    `503 Authentication backend is unavailable`: a document's title (plain REST)
+    edited while its body (the CRDT over that socket) spun forever. It now gets
+    `NODE_EXTRA_CA_CERTS`.
+  - `docs-legacy-check` calls `default_storage.exists()` per document, i.e. an
+    HTTPS HEAD to the devbox S3 gateway. Its manifest is rendered from
+    `docs/migrations-job.yaml` rather than derived from the live backend
+    Deployment, so it did not inherit that Deployment's `AWS_CA_BUNDLE` mount.
+    An empty box passed (no document, no HEAD); the first created document died
+    with a botocore `SSLError` and failed the deploy.
+  `mt_local_ca_trust` now accepts Jobs as well as Deployments, since the
+  Deployment-only guard was the reason the Job was missed. Neither call is
+  reached except under `cluster.edge: local`, so public environments are
+  unchanged.
 
 ## [0.9.3] - 2026-03-13
 

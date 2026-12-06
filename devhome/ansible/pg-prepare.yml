@@ -116,7 +116,10 @@
         msg: "devhome-pg tailnet IP: {{ _ts_ip_now.stdout | trim }}"
 
     # Safe to re-run on a prepared container: everything above is idempotent.
-    # No reboot: devhome-pg shares the box's kernel (host-base.yml reboots it).
-    # PostgreSQL itself comes from PGDG, which these security-only origins skip.
-    - name: Unattended security upgrades
-      ansible.builtin.import_tasks: tasks/unattended-upgrades.yml
+    # Updates: no timer and no reboot here. The box updates this container in
+    # its own window (host-base.yml, uu_children); the postgres play sets the
+    # same thing up again once PGDG is configured.
+    - name: Daily updates (driven by the box)
+      ansible.builtin.import_tasks: ../../ansible/tasks/unattended-upgrades.yml
+      vars:
+        uu_pg_major: "{{ pg_version }}"

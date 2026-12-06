@@ -387,6 +387,21 @@ print_status "Applying the collaboration server (yhub)..."
 YHUB_MANIFEST=$(mktemp)
 envsubst '${DOCS_HOST} ${YPROVIDER_MIN_REPLICAS}' < "$REPO_ROOT/docs/yhub-deployment.yaml.tpl" | \
   sed "s/namespace: docs/namespace: $NS_DOCS/g" > "$YHUB_MANIFEST"
+# yhub authenticates every websocket upgrade by fetching the backend's JWKS from
+# ${COLLABORATION_BACKEND_BASE_URL}, which on a devbox is the public HTTPS name
+# signed by the local CA. Node verifies TLS with its bundled roots, so without
+# the CA it fails with UNABLE_TO_VERIFY_LEAF_SIGNATURE and yhub denies the
+# upgrade with "503 Authentication backend is unavailable" — the visible symptom
+# is a document whose title (plain REST) edits but whose body spins forever
+# because the CRDT socket never opens. NODE_EXTRA_CA_CERTS adds our CA to Node's
+# store without dropping the public roots.
+if mt_is_local_edge; then
+  print_status "edge local: yhub trusts the local CA for the backend JWKS (NODE_EXTRA_CA_CERTS)"
+  # shellcheck source=../scripts/lib/local-ca.sh
+  source "${REPO_ROOT}/scripts/lib/local-ca.sh"
+  mt_local_ca_publish_configmap "$NS_DOCS"
+  mt_local_ca_trust "$YHUB_MANIFEST" yhub NODE_EXTRA_CA_CERTS || exit 1
+fi
 mt_apply kubectl apply -f "$YHUB_MANIFEST"
 rm -f "$YHUB_MANIFEST"
 if ! kubectl -n "$NS_DOCS" rollout status deployment/docs-yhub --timeout=600s; then
@@ -469,6 +484,16 @@ sed "s/namespace: docs/namespace: $NS_DOCS/g" "$REPO_ROOT/docs/migrations-job.ya
   ' > "$LEGACY_CHECK_MANIFEST"
 kubectl -n "$NS_DOCS" delete job docs-migrate-documents --ignore-not-found >/dev/null
 mt_delete_job_wait "$NS_DOCS" docs-legacy-check || exit 1
+# Same local-CA problem as the backend's S3/SMTP access, but for a Job: the
+# check calls default_storage.exists() on every document without a migrated
+# ledger entry, i.e. an HTTPS HEAD to the devbox S3 gateway. This manifest is
+# derived from docs/migrations-job.yaml, not from the live backend Deployment, so
+# it does not inherit the AWS_CA_BUNDLE mount above — a fresh document (no ledger
+# row) made this Job die with botocore SSLError and fail the whole deploy.
+if mt_is_local_edge; then
+  print_status "edge local: legacy content check trusts the local CA for S3"
+  mt_local_ca_trust "$LEGACY_CHECK_MANIFEST" backend AWS_CA_BUNDLE SSL_CERT_DIR || exit 1
+fi
 kubectl apply -f "$LEGACY_CHECK_MANIFEST"
 rm -f "$LEGACY_CHECK_MANIFEST"
 if ! poll_job_complete "$NS_DOCS" "docs-legacy-check" 600 5; then
