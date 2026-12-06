@@ -7,7 +7,8 @@
 #   PgBouncer Deployment render with/without the mesh        (apps/deploy-pgbouncer.sh)
 #   shared PostgreSQL bootstrap SQL                          (scripts/lib/pg-bootstrap-sql.sh)
 #   s3.endpoint / internal_endpoint / addressing_style       (scripts/lib/config.sh, docs-config)
-#   local-CA trust injection into a Deployment               (scripts/lib/local-ca.sh)
+#   local-CA trust injection into a Deployment or Job          (scripts/lib/local-ca.sh)
+#   Docs CA wiring for yhub and the legacy check               (apps/deploy-docs.sh)
 #   DEVBOX_TRUST=process + the image-cache mirror config     (scripts/devbox)
 #
 #   scripts/tests/devbox-env.test.sh
@@ -292,6 +293,42 @@ check "and mounted read-only" \
   test "$(yq '.spec.template.spec.containers[] | select(.name == "backend") | .volumeMounts[] | select(.name == "mt-local-ca") | .readOnly' "$trust_out")" = "true"
 check_not "unknown container is an error" trust "$trust_out" nosuch AWS_CA_BUNDLE
 check_not "invalid env var name is an error" trust "$TEST_TMP/backend.yaml" backend 'bad-name'
+
+# The same helper must work on a Job. docs-legacy-check reaches the devbox S3
+# gateway through Django's default_storage, and its manifest is rendered from
+# docs/migrations-job.yaml rather than derived from the live backend Deployment,
+# so it cannot inherit that Deployment's CA mount.
+job_out="$TEST_TMP/migrations-job.yaml"
+cp "$REPO_ROOT/docs/migrations-job.yaml" "$job_out"
+job_vols=$(yq '.spec.template.spec.volumes | length' "$job_out")
+check "mt_local_ca_trust edits a Job like a Deployment" trust "$job_out" backend AWS_CA_BUNDLE
+check "the Job env gets the CA path" \
+  test "$(yq '.spec.template.spec.containers[] | select(.name == "backend") | .env[] | select(.name == "AWS_CA_BUNDLE") | .value' "$job_out")" = "/etc/mt-local-ca/ca.crt"
+check "the Job gets the CA volume" \
+  test "$(yq '.spec.template.spec.volumes | length' "$job_out")" = "$((job_vols + 1))"
+check "the Job mounts it read-only" \
+  test "$(yq '.spec.template.spec.containers[] | select(.name == "backend") | .volumeMounts[] | select(.name == "mt-local-ca") | .readOnly' "$job_out")" = "true"
+
+# deploy-docs wires the CA into the two consumers that broke on a devbox: yhub
+# (backend JWKS over Node TLS) and the legacy content check (S3 over boto3).
+check "deploy-docs: yhub trusts the local CA for the backend JWKS" \
+  grep -qF 'mt_local_ca_trust "$YHUB_MANIFEST" yhub NODE_EXTRA_CA_CERTS' "$REPO_ROOT/apps/deploy-docs.sh"
+check "deploy-docs: the legacy content check trusts the local CA" \
+  grep -qF 'mt_local_ca_trust "$LEGACY_CHECK_MANIFEST" backend AWS_CA_BUNDLE SSL_CERT_DIR' "$REPO_ROOT/apps/deploy-docs.sh"
+# Each call must stay behind an mt_is_local_edge guard: without one, a public
+# environment would ship a mount of a ConfigMap that only a devbox publishes.
+# (No `exit` in the awk body — it jumps to END, whose status would win.)
+ca_guard_before() {  # <file> <literal line> -> 0 if guarded within the last 12 lines
+  awk -v pat="$2" '
+    index($0, "if mt_is_local_edge") { g = NR }
+    index($0, pat) { seen = NR; near = (g && seen > g && seen - g < 12) }
+    END { exit(near ? 0 : 1) }
+  ' "$1"
+}
+for _ca_call in 'mt_local_ca_trust "$YHUB_MANIFEST" yhub' 'mt_local_ca_trust "$LEGACY_CHECK_MANIFEST" backend'; do
+  check "deploy-docs: '$_ca_call' is inside an mt_is_local_edge guard" \
+    ca_guard_before "$REPO_ROOT/apps/deploy-docs.sh" "$_ca_call"
+done
 
 # ── scripts/devbox: CA trust without root + image caches ──────────────────
 # Hermetic: a temp .devbox, and stub docker/k3d/mkcert on PATH that only log.
