@@ -57,7 +57,7 @@
 
 - name: Tailscale version (Renovate, tailscale-mesh group with the sidecar images)
   ansible.builtin.set_fact:
-    _tailscale_version: "1.104.7"
+    _tailscale_version: "1.106.4"
 
 - name: Refresh package lists for Tailscale
   ansible.builtin.apt:

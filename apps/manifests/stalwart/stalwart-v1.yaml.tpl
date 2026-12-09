@@ -71,7 +71,7 @@ spec:
         - "${AUTH_HOST}"
       containers:
       - name: stalwart
-        image: stalwartlabs/stalwart:v1.2.0
+        image: stalwartlabs/stalwart:v1.2.4
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true

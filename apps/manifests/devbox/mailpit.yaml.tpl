@@ -49,7 +49,7 @@ spec:
         fsGroup: 65534
       containers:
         - name: mailpit
-          image: axllent/mailpit:v1.34.0
+          image: axllent/mailpit:v1.34.1
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

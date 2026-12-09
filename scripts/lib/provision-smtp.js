@@ -324,7 +324,7 @@ function smtpSmokeAttempt() {
       'run', podName,
       '-n', NS_ADMIN,
       '--rm', '-i', '--restart=Never',
-      '--image=alpine:3.24.4',
+      '--image=alpine:3.25.0',
       '--quiet',
       '--command', '--',
       'sh', '-c', shellScript,
