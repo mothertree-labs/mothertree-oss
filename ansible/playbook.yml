@@ -541,14 +541,14 @@
   hosts: headscale_servers
   become: yes
   vars:
-    headscale_version: "0.29.7"
+    headscale_version: "0.29.8"
     # rclone for the S3 backups below. Renovate moves this (renovate.json5,
     # "rclone version in ansible/playbook.yml"); the .deb is checked against
     # the release's own SHA256SUMS.
     rclone_version: "1.76.0"
     # Vector (log shipping, below). Same scheme: Renovate moves it, the
     # tarball is checked against the release's SHA256SUMS.
-    vector_version: "0.61.0"
+    vector_version: "0.63.0"
     # headscale_base_domain: REQUIRED - e.g., ts.example.com (MagicDNS base domain)
     # headscale_domain: REQUIRED - e.g., hs-prod.example.com
     # tls_email: REQUIRED - for Let's Encrypt certificate

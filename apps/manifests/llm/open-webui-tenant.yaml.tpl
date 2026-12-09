@@ -40,7 +40,7 @@ spec:
     spec:
       containers:
         - name: open-webui
-          image: openwebui/open-webui:0.13.4
+          image: openwebui/open-webui:0.14.0
           ports:
             - name: http
               containerPort: 8080

@@ -38,7 +38,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: rotator
-              image: alpine/k8s:1.37.2
+              image: alpine/k8s:1.37.3
               command: ["bash", "/config/rotate.sh"]
               env:
                 - name: HEADSCALE_URL

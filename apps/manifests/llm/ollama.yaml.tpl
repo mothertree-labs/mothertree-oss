@@ -36,7 +36,7 @@ spec:
           # no --delete). No-op when the bucket is empty (first-ever deploy);
           # the main container then pulls the model directly (see below) while
           # the seed Job populates the bucket in the background.
-          image: amazon/aws-cli:2.42.3
+          image: amazon/aws-cli:2.43.5
           command:
             - /bin/sh
             - -c
@@ -50,7 +50,7 @@ spec:
               mountPath: /root/.ollama
       containers:
         - name: ollama
-          image: ollama/ollama:0.40.18
+          image: ollama/ollama:0.40.21
           command:
             - /bin/sh
             - -c

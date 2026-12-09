@@ -31,7 +31,7 @@ spec:
         - name: searxng
           # Date-stamped tag from Docker Hub (searxng/searxng); Renovate keeps it
           # current (see docs/plans/llm/web-search.md).
-          image: searxng/searxng:2026.11.23-a7163d091
+          image: searxng/searxng:2026.12.6-fb4f59582
           ports:
             - name: http
               containerPort: 8080

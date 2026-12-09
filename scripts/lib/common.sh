@@ -787,7 +787,7 @@ sys.exit(1)
     local rc=0
     printf '%s' "$SMTP_RELAY_PASSWORD" | kubectl --kubeconfig="$KUBECONFIG" \
         run "$pod" -i --rm --restart=Never \
-        --image=python:3.14.10-alpine3.24 \
+        --image=python:3.15.3-alpine3.24 \
         -n "$NS_AUTH" \
         --env "PHOST=${SMTP_RELAY_HOST}" \
         --env "PPORT=${port}" \

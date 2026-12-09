@@ -27,7 +27,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: oidc-config
-          image: alpine/k8s:1.37.2
+          image: alpine/k8s:1.37.3
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false

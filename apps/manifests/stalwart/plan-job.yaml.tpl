@@ -44,7 +44,7 @@ spec:
       # 139: all three cli attempts failed instantly). The cli is distroless
       # and connects at once, so wait here until the management API answers.
       - name: wait-mgmt
-        image: python:3.15.2-slim
+        image: python:3.15.3-slim
         command: ["python", "-I", "-c"]
         args:
         - |
@@ -71,7 +71,7 @@ spec:
             memory: 64Mi
       containers:
       - name: apply
-        image: stalwartlabs/cli:2.0.0
+        image: stalwartlabs/cli:2.0.1
         args: ["apply", "--file", "/plan/plan.ndjson", "--quiet", "--no-color"]
         # Distroless, so no status file: only the exit code is reported. The
         # plan holds the Redis ACL password; nothing from the logs is copied

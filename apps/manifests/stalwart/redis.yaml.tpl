@@ -44,7 +44,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: redis
-          image: redis:8.12.0-alpine
+          image: redis:8.12.2-alpine
           # maxmemory below the container limit, so Redis refuses writes
           # (noeviction) instead of being OOM-killed. No RDB/AOF.
           # Two users: `default` (requirepass) for the probes and operators,
