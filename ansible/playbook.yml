@@ -1643,8 +1643,9 @@
 
     # -------------------------------------------------------------------
     # Daily updates from every apt origin (incl. PGDG minor releases, which
-    # restart PostgreSQL), with a reboot when required. Every app goes down
-    # for the restart/reboot, so:
+    # restart PostgreSQL the night they install), with a reboot when required
+    # held to the weekly reboot night (uu_reboot_day, default Mon→Tue). Every
+    # app goes down for the restart/reboot, so:
     #   * window: postgres_updates_window (infra config
     #     postgresql.updates_window), the latest of the env's VM windows;
     #   * guard: Headscale must answer /health before anything starts and

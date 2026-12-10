@@ -7,6 +7,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Changed
+- **Host reboots are held to one night a week.** `mt-updates` still installs
+  updates every night on every host, but a reboot that a package needs now
+  waits for `uu_reboot_day` (default `Tue`, the night between Monday and
+  Tuesday, US Pacific). On other nights the pending reboot is only logged.
+  The reboot flag stays set, so that night's run reboots for everything
+  installed during the week.
+  - A PostgreSQL minor release, or a needrestart service restart, still
+    happens on the night the package installs.
+  - New `scripts/tests/mt-updates-reboot-day.test.sh`.
 - **`manage_infra` no longer needs a cluster for `--firewall` or `--ansible`.**
   - Without a kubeconfig, those phases now warn and carry on. They only used
     the cluster for two lookups that already had fallbacks.

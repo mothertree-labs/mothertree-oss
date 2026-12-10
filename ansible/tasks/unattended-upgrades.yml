@@ -1,5 +1,7 @@
 ---
-# Daily updates from EVERY apt origin, on every Mothertree host: the external
+# Daily updates from EVERY apt origin, on every Mothertree host, with reboots
+# held to one night a week (uu_reboot_day, default the night between Monday
+# and Tuesday, Pacific): the external
 # VMs (TURN, Headscale, PostgreSQL via ansible/playbook.yml) and devhome (the
 # box, the periscope and the VM-like containers devhome-ci / devhome-pg).
 #
@@ -9,7 +11,12 @@
 #   guard (wait up to uu_guard_max_wait, else skip the day and fail the unit)
 #   → pre hook → update its child containers → apt-get update → regenerate the
 #   origins from `apt-cache policy` → unattended-upgrade → reboot if
-#   /var/run/reboot-required and uu_reboot → else check + post hooks.
+#   /var/run/reboot-required and uu_reboot and today (Pacific) is
+#   uu_reboot_day → else check + post hooks. On any other day a required
+#   reboot is only logged; the flag file stays, so the reboot night's run
+#   reboots for everything the week installed, new packages or not.
+#   Packages still install every day, and a PostgreSQL minor release or a
+#   needrestart service restart still happens the night it installs.
 # The stock apt-daily-upgrade.timer is masked so nothing upgrades outside
 # the window or past the guard.
 #
@@ -31,6 +38,10 @@
 #   uu_window          "HH:MM" Pacific; required on a VM (fail fast)
 #   uu_reboot          reboot when a package requires it (default true; always
 #                      false in a container)
+#   uu_reboot_day      the one weekday (Mon..Sun, US Pacific, the day the
+#                      window falls on) a required reboot may happen; default
+#                      Tue: every window is 03:00-04:15, so the Monday→Tuesday
+#                      night
 #   uu_guard           shell snippet; exit 0 = safe to start (and to reboot)
 #   uu_pre / uu_post   shell snippets around the upgrade
 #   uu_check           shell snippet; health check after the upgrade
@@ -51,6 +62,8 @@
     _uu_container: "{{ _uu_virt.rc == 0 }}"
     _uu_window: "{{ uu_window | default('') | string }}"
     _uu_reboot: "{{ (uu_reboot | default(true) | bool) and _uu_virt.rc != 0 }}"
+    _uu_reboot_day: "{{ uu_reboot_day | default('Tue') | string }}"
+    _uu_weekdays: [Mon, Tue, Wed, Thu, Fri, Sat, Sun]
 
 - name: A VM needs an update window (HH:MM, Pacific)
   ansible.builtin.assert:
@@ -61,6 +74,12 @@
     fail_msg: >-
       uu_window must be HH:MM (US Pacific) outside 01:00-02:59, which DST
       skips or repeats; got '{{ _uu_window }}'
+
+- name: The reboot day is a weekday name
+  ansible.builtin.assert:
+    that:
+      - _uu_reboot_day in _uu_weekdays
+    fail_msg: "uu_reboot_day must be one of {{ _uu_weekdays | join(', ') }}; got '{{ _uu_reboot_day }}'"
 
 - name: unattended-upgrades installed
   ansible.builtin.apt:
@@ -117,7 +136,7 @@
       Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
       Unattended-Upgrade::Remove-New-Unused-Dependencies "true";
       Unattended-Upgrade::SyslogEnable "true";
-      // mt-updates reboots, after its guard, in the window.
+      // mt-updates reboots, after its guard, in the window, on the reboot day.
       Unattended-Upgrade::Automatic-Reboot "false";
     mode: "0644"
 
@@ -151,6 +170,20 @@
     mode: "0644"
   when: uu_pg_major | default('') | string | length > 0
 
+# Settings before the script: the new script refuses to run without
+# MT_UPDATES_REBOOT_DAY, the old one ignores it.
+- name: mt-updates settings
+  ansible.builtin.copy:
+    dest: /etc/mt-updates.conf
+    content: |
+      # Managed by ansible/tasks/unattended-upgrades.yml
+      MT_UPDATES_REBOOT={{ 'yes' if _uu_reboot | bool else 'no' }}
+      # ISO weekday (1 = Mon) in US Pacific: {{ _uu_reboot_day }}
+      MT_UPDATES_REBOOT_DAY={{ _uu_weekdays.index(_uu_reboot_day) + 1 }}
+      MT_UPDATES_GUARD_MAX_WAIT={{ uu_guard_max_wait | default(7200) | int }}
+      MT_UPDATES_CHILDREN="{{ uu_children | default([]) | join(' ') }}"
+    mode: "0644"
+
 # src is found through the imported task file's own search path
 # (ansible/tasks/files/), whichever playbook imports it.
 - name: mt-updates script
@@ -158,16 +191,6 @@
     src: mt-updates.sh
     dest: /usr/local/sbin/mt-updates
     mode: "0755"
-
-- name: mt-updates settings
-  ansible.builtin.copy:
-    dest: /etc/mt-updates.conf
-    content: |
-      # Managed by ansible/tasks/unattended-upgrades.yml
-      MT_UPDATES_REBOOT={{ 'yes' if _uu_reboot | bool else 'no' }}
-      MT_UPDATES_GUARD_MAX_WAIT={{ uu_guard_max_wait | default(7200) | int }}
-      MT_UPDATES_CHILDREN="{{ uu_children | default([]) | join(' ') }}"
-    mode: "0644"
 
 - name: mt-updates hook directory
   ansible.builtin.file:

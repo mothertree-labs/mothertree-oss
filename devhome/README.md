@@ -209,7 +209,10 @@ Every devhome machine installs every pending update from every apt origin it
 has, once a day, through `ansible/tasks/unattended-upgrades.yml` (shared with
 the external VMs). `mt-updates.timer` fires at the host's window, given in US
 Pacific time (`OnCalendar=… America/Los_Angeles`, so DST-correct on these UTC
-hosts), and runs `/usr/local/sbin/mt-updates`. The stock
+hosts), and runs `/usr/local/sbin/mt-updates`. Packages install every day,
+but a reboot a package requires waits for the weekly reboot night
+(`uu_reboot_day`, default `Tue`: the night between Monday and Tuesday,
+Pacific); on other days it is only logged. The stock
 `apt-daily-upgrade.timer` is masked. Windows are private vars in
 `config/platform/devhome/ansible-vars.yml`: `devhome_updates_window` (the box)
 and `periscope_updates_window`.
