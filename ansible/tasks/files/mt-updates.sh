@@ -1,11 +1,15 @@
 #!/bin/bash
 # mt-updates: install every pending update from every apt origin this host
-# has, once a day, then reboot if a package asked for it.
+# has, once a day. A reboot a package asked for waits for the weekly reboot
+# night (MT_UPDATES_REBOOT_DAY, Pacific): the flag file stays until then, so
+# that night's run reboots for everything installed during the week.
 #
 # Managed by Ansible (ansible/tasks/unattended-upgrades.yml); runs from
 # mt-updates.timer at the host's window (Pacific time). Settings and hooks:
 #
 #   /etc/mt-updates.conf        MT_UPDATES_REBOOT (yes|no),
+#                               MT_UPDATES_REBOOT_DAY (ISO weekday 1-7, US
+#                               Pacific, the only day this host reboots),
 #                               MT_UPDATES_GUARD_MAX_WAIT (seconds),
 #                               MT_UPDATES_CHILDREN (docker containers this
 #                               host updates first, e.g. devhome's VM-like
@@ -26,25 +30,47 @@
 # is excluded by name (Package-Blacklist in 50mothertree-unattended) or by an
 # apt pin (/etc/apt/preferences.d), never by leaving an origin out.
 #
-#   mt-updates                 the daily run (guard, upgrade, reboot)
+#   mt-updates                 the daily run (guard, upgrade, reboot on
+#                              the reboot day)
 #   mt-updates --no-guard      the same without the guard (a parent host
 #                              drives this container and already waited)
 #   mt-updates --write-origins only regenerate the origins file
 set -euo pipefail
 
-CONF=/etc/mt-updates.conf
-HOOKS=/etc/mt-updates.d
-ORIGINS_FILE=/etc/apt/apt.conf.d/51mothertree-origins
+# MT_UPDATES_ROOT is empty on a host; the unit test
+# (scripts/tests/mt-updates-reboot-day.test.sh) points it at a temp tree.
+ROOT="${MT_UPDATES_ROOT:-}"
+CONF=$ROOT/etc/mt-updates.conf
+HOOKS=$ROOT/etc/mt-updates.d
+ORIGINS_FILE=$ROOT/etc/apt/apt.conf.d/51mothertree-origins
+REBOOT_FLAG=$ROOT/var/run/reboot-required
 
 # shellcheck source=/dev/null
 . "$CONF"
 : "${MT_UPDATES_REBOOT:?MT_UPDATES_REBOOT must be set in $CONF}"
 : "${MT_UPDATES_GUARD_MAX_WAIT:?MT_UPDATES_GUARD_MAX_WAIT must be set in $CONF}"
+: "${MT_UPDATES_REBOOT_DAY:?MT_UPDATES_REBOOT_DAY must be set in $CONF}"
+case "$MT_UPDATES_REBOOT_DAY" in
+  [1-7]) ;;
+  *) echo "MT_UPDATES_REBOOT_DAY must be an ISO weekday 1-7, got '$MT_UPDATES_REBOOT_DAY'" >&2; exit 1 ;;
+esac
 MT_UPDATES_CHILDREN="${MT_UPDATES_CHILDREN:-}"
 
 log() {  # log <priority> <message>
   logger -t mt-updates -p "user.$1" -- "$2"
   echo "[$1] $2"
+}
+
+# ISO weekday (1 = Monday) in US Pacific, whatever the host's own timezone.
+# Every window is 03:00-04:15 Pacific and the guard waits at most a few
+# hours, so day 2 (Tuesday) is the night between Monday and Tuesday.
+pacific_weekday() {
+  TZ=America/Los_Angeles date +%u
+}
+
+weekday_name() {  # weekday_name <1-7>
+  local names=(Mon Tue Wed Thu Fri Sat Sun)
+  echo "${names[$(($1 - 1))]}"
 }
 
 hook() {  # hook <name>: run it if installed
@@ -139,12 +165,14 @@ apt_update || { log err "apt-get update failed 3 times"; rc=1; exit; }
 write_origins || { rc=1; exit; }
 unattended-upgrade -v || { log err "unattended-upgrade exited non-zero"; rc=1; }
 
-if [ -f /var/run/reboot-required.pkgs ] || [ -f /var/run/reboot-required ]; then
-  pkgs=$(tr '\n' ' ' </var/run/reboot-required.pkgs 2>/dev/null || true)
+if [ -f "$REBOOT_FLAG.pkgs" ] || [ -f "$REBOOT_FLAG" ]; then
+  pkgs=$(tr '\n' ' ' <"$REBOOT_FLAG.pkgs" 2>/dev/null || true)
   if [ "$MT_UPDATES_REBOOT" != yes ]; then
     log notice "reboot required (${pkgs:-unknown}) but this host does not reboot itself"
   elif [ "$rc" -ne 0 ]; then
     log err "reboot required (${pkgs:-unknown}) but held back: this run failed"
+  elif [ "$(pacific_weekday)" != "$MT_UPDATES_REBOOT_DAY" ]; then
+    log notice "reboot required (${pkgs:-unknown}); deferred to the weekly reboot night ($(weekday_name "$MT_UPDATES_REBOOT_DAY") Pacific)"
   elif ! hook guard; then
     log err "reboot required (${pkgs:-unknown}) but the guard fails now; not rebooting"
     rc=1
