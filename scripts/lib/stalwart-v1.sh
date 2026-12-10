@@ -403,19 +403,34 @@ EOF
 #   1. it can fetch the PUBLIC issuer's discovery document (hostAliases →
 #      internal ingress) and the issuer matches exactly;
 #   2. its startup did not log a failed metadata fetch (else restart it once).
+#
+# Only pods that are staying are checked. `rollout status` returns as soon as
+# the old ReplicaSet is scaled to 0, while its pods can still be inside their
+# termination grace period. Their phase stays Running, so a phase selector
+# alone picks them up, and an exec into a dying pod returns nothing: prod
+# deploy #241 (2026-12-09) failed on exactly that, with both new pods healthy.
 mt_stalwart_v1_oidc_gate() {
-    local issuer="https://${AUTH_HOST}/realms/${TENANT_KEYCLOAK_REALM}" pod got attempt
+    local issuer="https://${AUTH_HOST}/realms/${TENANT_KEYCLOAK_REALM}" pod pods got attempt
     for attempt in 1 2; do
-        local failed=0
-        for pod in $(kubectl get pods -n "$NS_MAIL" -l app=stalwart \
-                --field-selector=status.phase=Running -o name); do
+        local failed=0 checked=0
+        pods=$(_mt_stalwart_v1_staying_pods) || {
+            print_error "OIDC gate: cannot list Stalwart pods in $NS_MAIL"
+            return 1
+        }
+        for pod in $pods; do
             got=$(kubectl exec -n "$NS_MAIL" "$pod" -c stalwart -- \
                 curl -sf --max-time 10 "$issuer/.well-known/openid-configuration" 2>/dev/null \
                 | jq -r '.issuer // empty' 2>/dev/null || true)
             if [ "$got" != "$issuer" ]; then
+                # It may have started terminating after it was listed.
+                if _mt_stalwart_v1_pod_leaving "$pod"; then
+                    print_status "OIDC gate: $pod is terminating; not checking it"
+                    continue
+                fi
                 print_error "OIDC gate: $pod cannot fetch discovery for $issuer (got '${got}')"
                 return 1
             fi
+            checked=$((checked + 1))
             # Only the count of matching lines leaves the pod.
             if [ "$(kubectl logs -n "$NS_MAIL" "$pod" -c stalwart 2>/dev/null \
                     | grep -c 'Metadata fetch from' || true)" != "0" ]; then
@@ -423,12 +438,38 @@ mt_stalwart_v1_oidc_gate() {
                 failed=1
             fi
         done
-        [ "$failed" = 0 ] && { print_success "OIDC gate: discovery OK on every Stalwart pod"; return 0; }
+        if [ "$checked" = 0 ]; then
+            print_error "OIDC gate: no running Stalwart pod in $NS_MAIL to check"
+            return 1
+        fi
+        [ "$failed" = 0 ] && { print_success "OIDC gate: discovery OK on all $checked Stalwart pod(s)"; return 0; }
         [ "$attempt" = 2 ] && break
         print_status "Restarting Stalwart once so discovery runs again"
-        kubectl rollout restart deployment/stalwart -n "$NS_MAIL" >/dev/null
+        kubectl rollout restart deployment/stalwart -n "$NS_MAIL" >/dev/null || return 1
         kubectl rollout status deployment/stalwart -n "$NS_MAIL" --timeout=300s || return 1
     done
     print_error "OIDC gate: discovery still failing after a restart; Roundcube logins would fail"
     return 1
+}
+
+# Running Stalwart pods that are not being deleted, as pod/<name> lines.
+_mt_stalwart_v1_staying_pods() {
+    local json
+    json=$(kubectl get pods -n "$NS_MAIL" -l app=stalwart \
+        --field-selector=status.phase=Running -o json) || return 1
+    jq -r '.items[] | select(.metadata.deletionTimestamp == null) | "pod/" + .metadata.name' \
+        <<< "$json" || return 1
+}
+
+# True when the pod is gone or marked for deletion. A failed lookup is NOT
+# "leaving": the gate must not pass a pod it could not see.
+_mt_stalwart_v1_pod_leaving() {
+    local out
+    out=$(kubectl get -n "$NS_MAIL" "$1" --ignore-not-found \
+        -o 'jsonpath={.metadata.name}|{.metadata.deletionTimestamp}') || return 1
+    [ -z "$out" ] && return 0              # NotFound: already gone
+    case "$out" in
+        *"|"?*) return 0 ;;                # deletionTimestamp set
+        *)      return 1 ;;                # staying, or output we don't expect
+    esac
 }
