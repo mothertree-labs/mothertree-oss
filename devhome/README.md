@@ -203,6 +203,21 @@ a reboot inside the window kills the watchdog without restoring. If the
 watchdog does roll back, the box is on its previous network again, which may be
 the un-isolated LAN; check `ip -br a` before trusting the isolation.
 
+## Cluster image pruning
+
+Kubelet only garbage-collects unused images at 85% of the filesystem under
+`/var/lib/rancher/k3s`, which on the box is the root fs that devhome-pg and
+devhome-ci share. `devhome-image-prune.timer` (`box.yml`, tag `image-prune`)
+fires daily at 06:30 US Pacific, after the update window. It waits up to 1 h for
+CI to go idle (the update guard, `/etc/mt-updates.d/guard`) and runs
+`crictl rmi --prune` in `k3d-devhome-server-0`, which removes only images no
+container uses.
+
+* **Status:** `journalctl -t devhome-image-prune` (images removed, root fs
+  before → after); a skipped or failed day leaves the unit failed.
+* **Run it now:** `sudo systemctl start devhome-image-prune`.
+* **Apply only this:** `ansible-playbook -i … devhome/ansible/box.yml --tags image-prune`.
+
 ## Updates
 
 Every devhome machine installs every pending update from every apt origin it

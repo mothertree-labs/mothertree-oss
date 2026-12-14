@@ -390,6 +390,93 @@
       register: _k3d
       changed_when: "'created' in _k3d.stdout"
 
+    # Kubelet only removes unused images at 85% of the filesystem holding
+    # /var/lib/rancher/k3s, which here is the box's root fs, shared with
+    # devhome-pg and devhome-ci. Each PR's portal images and each update
+    # batch's new tags (Ollama alone is ~3.4 GB a version) left the cluster
+    # at 171 images, 111 of them unused, ~6 GB/day of growth (2026-12-14).
+    # `crictl rmi --prune` removes only images no container (running or
+    # exited) uses. It runs after the update window (03:00-04:15 Pacific) and
+    # waits for CI to go idle through the update guard, so it doesn't pull the
+    # rug from a deploy between its image pull and container start.
+    - name: Daily prune of unused cluster images (script)
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/devhome-image-prune
+        mode: "0755"
+        content: |
+          #!/bin/bash
+          # Managed by devhome/ansible/box.yml
+          set -euo pipefail
+          node=k3d-devhome-server-0
+          guard=/etc/mt-updates.d/guard
+          max_wait=3600
+          log() { logger -t devhome-image-prune -p "user.$1" -- "$2"; echo "$2"; }
+          [ -n "$(docker ps -q -f name="^${node}\$" -f status=running)" ] \
+            || { log err "$node is not running; nothing pruned"; exit 1; }
+          [ -x "$guard" ] \
+            || { log err "$guard missing (ansible/tasks/unattended-upgrades.yml); nothing pruned"; exit 1; }
+          waited=0
+          until "$guard"; do
+            if [ "$waited" -ge "$max_wait" ]; then
+              log err "SKIPPED: CI still busy after ${waited}s; nothing pruned today"
+              exit 1
+            fi
+            sleep 60
+            waited=$((waited + 60))
+          done
+          used_before=$(df -B1 --output=used / | tail -1)
+          n_before=$(docker exec "$node" crictl images -q | wc -l)
+          docker exec "$node" crictl rmi --prune >/dev/null
+          used_after=$(df -B1 --output=used / | tail -1)
+          n_after=$(docker exec "$node" crictl images -q | wc -l)
+          freed=$(( used_before - used_after ))
+          [ "$freed" -ge 0 ] || freed=0
+          log info "removed $((n_before - n_after)) of ${n_before} images; root fs used $(numfmt --to=iec "$used_before") -> $(numfmt --to=iec "$used_after") (freed $(numfmt --to=iec "$freed"))"
+      tags: [image-prune]
+
+    - name: Daily prune of unused cluster images (units)
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        mode: "0644"
+        content: "{{ item.content }}"
+      loop:
+        - name: devhome-image-prune.service
+          content: |
+            # Managed by devhome/ansible/box.yml
+            [Unit]
+            Description=Remove container images no k3d-devhome container uses
+            After=docker.service
+            Requires=docker.service
+            [Service]
+            Type=oneshot
+            ExecStart=/usr/local/sbin/devhome-image-prune
+            # Up to 1 h waiting for CI, then the prune itself.
+            TimeoutStartSec=2h
+        - name: devhome-image-prune.timer
+          content: |
+            # Managed by devhome/ansible/box.yml
+            [Unit]
+            Description=Daily unused-image prune at 06:30 US Pacific
+            [Timer]
+            OnCalendar=*-*-* 06:30:00 America/Los_Angeles
+            # Missed while the box was down: wait for the next day rather
+            # than racing the cluster's start-up.
+            Persistent=false
+            [Install]
+            WantedBy=timers.target
+      loop_control:
+        label: "{{ item.name }}"
+      register: _image_prune_units
+      tags: [image-prune]
+
+    - name: Daily prune of unused cluster images (enable timer)
+      ansible.builtin.systemd:
+        name: devhome-image-prune.timer
+        enabled: true
+        state: started
+        daemon_reload: "{{ _image_prune_units.changed }}"
+      tags: [image-prune]
+
     - name: Write the cluster kubeconfig (server = box tailnet address)
       ansible.builtin.shell: |
         set -e
