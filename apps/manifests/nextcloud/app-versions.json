@@ -12,9 +12,9 @@
       "sha256": "eaafbb9044a65eeece86a3109fda4b191c5a1d3c2560dccf61057ebeb770c4b4"
     },
     "richdocuments": {
-      "version": "9.2.3",
-      "url": "https://github.com/nextcloud-releases/richdocuments/releases/download/v9.2.3/richdocuments-v9.2.3.tar.gz",
-      "sha256": "d62329cbe2e63c55e69edcb14e9fdecd743ad144446950c9496f3254c1eef7c8"
+      "version": "9.2.4",
+      "url": "https://github.com/nextcloud-releases/richdocuments/releases/download/v9.2.4/richdocuments-v9.2.4.tar.gz",
+      "sha256": "8fe25b558e656bc1379ca3545534455864cb3700fa4a9bd9736fb8a64e170788"
     },
     "external": {
       "version": "7.0.1",
