@@ -110,6 +110,18 @@ printf 'Just prose.\n' > "$R/changelog.d/x.changed.md"
 : > "$R/changelog.d/x.changed.md"
 "$R/scripts/changelog-release" 0.2.0 >/dev/null 2>&1 && fail "refuses an empty fragment" || ok "refuses an empty fragment"
 rm -f "$R/changelog.d/x.changed.md"
+printf -- '- looks like a fragment\n' > "$TMP/outside.txt"
+ln -s "$TMP/outside.txt" "$R/changelog.d/x.changed.md"
+"$R/scripts/changelog-release" 0.2.0 >/dev/null 2>&1 && fail "refuses a symlinked fragment" || ok "refuses a symlinked fragment"
+grep -q "looks like a fragment" "$R/CHANGELOG.md" && fail "symlink target not copied" || ok "symlink target not copied"
+rm -f "$R/changelog.d/x.changed.md"
+ln -s "$TMP/does-not-exist" "$R/changelog.d/y.changed.md"
+(source "$R/scripts/lib/changelog.sh"; mt_changelog_validate_fragments "$R/changelog.d" >/dev/null) \
+  && fail "refuses a dangling symlink" || ok "refuses a dangling symlink"
+rm -f "$R/changelog.d/y.changed.md"
+mkdir "$R/changelog.d/d.changed.md"
+"$R/scripts/changelog-release" 0.2.0 >/dev/null 2>&1 && fail "refuses a directory" || ok "refuses a directory"
+rmdir "$R/changelog.d/d.changed.md"
 
 echo "== changelog-check"
 R=$(new_repo chk)

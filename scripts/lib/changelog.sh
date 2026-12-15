@@ -23,14 +23,16 @@ mt_changelog_validate_fragments() {
   local dir="${1:?usage: mt_changelog_validate_fragments <dir>}" f base first bad=0
   [ -d "$dir" ] || return 0
   for f in "$dir"/*; do
-    [ -e "$f" ] || continue
+    [ -e "$f" ] || [ -L "$f" ] || continue
     base=$(basename "$f")
     [ "$base" = README.md ] && continue
-    if [ -d "$f" ]; then
-      echo "$base: subdirectories are not allowed in changelog.d/"; bad=1; continue
+    # Regular files only: a symlink would let the release script copy any file
+    # on the releaser's machine into CHANGELOG.md, and a FIFO/device would hang.
+    if [ -L "$f" ] || ! [ -f "$f" ]; then
+      printf '%q: must be a regular file (no symlinks or directories)\n' "$base"; bad=1; continue
     fi
     if ! [[ "$base" =~ ^[a-z0-9][a-z0-9._-]*\.(added|changed|deprecated|removed|fixed|security)\.md$ ]]; then
-      echo "$base: name must be <slug>.<type>.md, type one of: ${MT_CHANGELOG_TYPES}"; bad=1; continue
+      printf '%q: name must be <slug>.<type>.md, type one of: %s\n' "$base" "$MT_CHANGELOG_TYPES"; bad=1; continue
     fi
     first=$(grep -m1 -v '^[[:space:]]*$' "$f" || true)
     if [ -z "$first" ]; then
@@ -52,7 +54,7 @@ mt_changelog_validate_fragments() {
 _mt_changelog_fragments_of_type() {
   local dir="$1" type="$2" f ts
   for f in "$dir"/*."$type".md; do
-    [ -e "$f" ] || continue
+    [ -e "$f" ] || [ -L "$f" ] || continue
     ts=$(git -C "$dir" log --diff-filter=A --format=%ct -1 -- "$(basename "$f")" 2>/dev/null || true)
     printf '%s\t%s\n' "${ts:-9999999999}" "$f"
   done | sort -t$'\t' -k1,1n -k2,2 | cut -f2-
