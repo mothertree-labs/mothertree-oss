@@ -26,9 +26,12 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MAVEN_BASE="https://repo1.maven.org/maven2"
 ARTIFACT_PATH="io/phasetwo/keycloak/keycloak-magic-link"
 # Primary key of phasetwo-bot <bot@phasetwo.io>, which signs every release on
-# Maven Central.
+# Maven Central from 0.95 on. phasetwo rotated it on 2026-11-20 and named the
+# fingerprint in p2-inc/keycloak-magic-link commit db3c873c (#845). The previous
+# key (51E5BAA1...EB514AFD, 0.88-0.94) revoked itself as compromised that day
+# ("exposed in public CI logs") and must never be trusted again.
 SIGNER_KEY_FILE="${REPO_ROOT}/ci/keys/phasetwo-bot.asc"
-SIGNER_FPR="51E5BAA1B195629172C33395BC6B4EADEB514AFD"
+SIGNER_FPR="E4807551FD1AA57F0288882DBCC3366174BD7EF1"
 # Overrides for scripts/tests/magic-link-pin.test.sh only (file:// Maven tree and
 # a throwaway key). Ignored otherwise, so a job environment cannot quietly swap
 # the trust root the --fix signature check rests on.

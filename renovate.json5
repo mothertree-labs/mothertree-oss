@@ -394,21 +394,6 @@
       "enabled": false,
     },
 
-    // ---- Keycloak magic-link hold ------------------------------------------------------
-    // keycloak-magic-link 0.95 (2026-11) is signed by a NEW PGP key
-    // (E4807551...74BD7EF1, created 2026-11-20), not the pinned phasetwo key in
-    // ci/keys/phasetwo-bot.asc that signed 0.88-0.94. magic-link-pin.sh --fix
-    // therefore refuses it, and that failing branch would block the weekly batch.
-    // Hold below 0.95 until the rotation is verified (#845). allowedVersions also
-    // hides magic-link from the Dependency Dashboard, so watch
-    // github.com/p2-inc/keycloak-magic-link/releases for security fixes.
-    // Re-evaluate by 2026-12-09; remove once the new key is trusted.
-    {
-      "description": "keycloak-magic-link: below 0.95 until its new signing key is verified (#845)",
-      "matchPackageNames": ["io.phasetwo.keycloak:keycloak-magic-link"],
-      "allowedVersions": "/^0\\.([0-8]?[0-9]|9[0-4])$/",
-    },
-
     // ---- LLM stack -------------------------------------------------------------------
     {
       "description": "Ollama + Open WebUI + SearXNG reviewed together (dev memory pressure, gate config)",
@@ -473,11 +458,12 @@
     //
     // Trade-off: one bad bump holds the whole batch. Do NOT push a revert of it
     // to the PR (Renovate stops updating a branch someone else committed to);
-    // add a temporary allowedVersions rule for that package instead, like the
-    // keycloak-magic-link hold, and Renovate rebuilds the batch without it — Renovate
-    // rebuilds an existing batch branch mid-week, so the Wednesday schedule does
-    // not delay the unblock. Give every such hold a re-eval date and a tracking
-    // issue, as the magic-link rule does: allowedVersions ALSO hides the package
+    // add a temporary allowedVersions rule for that package instead (placed
+    // before this rule; e.g. "allowedVersions": "/^0\\.([0-8]?[0-9]|9[0-4])$/"
+    // held magic-link below 0.95 for #845), and Renovate rebuilds the batch
+    // without it — Renovate rebuilds an existing batch branch mid-week, so the
+    // Wednesday schedule does not delay the unblock. Give every such hold a
+    // re-eval date and a tracking issue in its comment: allowedVersions ALSO hides the package
     // from the Dependency Dashboard, so an undated hold silently suppresses that
     // package's security updates for good.
     {
