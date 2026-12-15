@@ -410,7 +410,22 @@
           node=k3d-devhome-server-0
           guard=/etc/mt-updates.d/guard
           max_wait=3600
-          log() { logger -t devhome-image-prune -p "user.$1" -- "$2"; echo "$2"; }
+          # Under systemd, stdout already lands in the journal (same tag), so
+          # echo only on a terminal run; logger keeps the priority (err/info).
+          log() {
+            logger -t devhome-image-prune -p "user.$1" -- "$2"
+            [ -n "${JOURNAL_STREAM:-}" ] || echo "$2"
+          }
+          # crictl's default per-call timeout is 2s; removing ~100 images at
+          # once blew through it (129 DeadlineExceeded errors on 2026-12-15,
+          # although containerd finished every removal), drowning real failures.
+          crictl_timeout=5m
+          # containerd frees snapshots asynchronously after the removals (the
+          # first run read 26G freed at once, 80G a few minutes later): sample
+          # the root fs every 30s until two samples in a row show no further
+          # shrink, at most 15 min.
+          settle_step=30
+          settle_max=900
           [ -n "$(docker ps -q -f name="^${node}\$" -f status=running)" ] \
             || { log err "$node is not running; nothing pruned"; exit 1; }
           [ -x "$guard" ] \
@@ -425,10 +440,24 @@
             waited=$((waited + 60))
           done
           used_before=$(df -B1 --output=used / | tail -1)
-          n_before=$(docker exec "$node" crictl images -q | wc -l)
-          docker exec "$node" crictl rmi --prune >/dev/null
+          n_before=$(docker exec "$node" crictl --timeout "$crictl_timeout" images -q | wc -l)
+          rc=0
+          errs=$(docker exec "$node" crictl --timeout "$crictl_timeout" rmi --prune 2>&1 >/dev/null) || rc=$?
+          n_after=$(docker exec "$node" crictl --timeout "$crictl_timeout" images -q | wc -l)
+          if [ "$rc" -ne 0 ] || [ -n "$errs" ]; then
+            log err "prune failed (rc=$rc; $(printf '%s\n' "$errs" | grep -c .) error lines); removed $((n_before - n_after)) of ${n_before} images. First error: $(printf '%s\n' "$errs" | head -1)"
+            exit 1
+          fi
           used_after=$(df -B1 --output=used / | tail -1)
-          n_after=$(docker exec "$node" crictl images -q | wc -l)
+          settled=0
+          quiet=0
+          while [ "$settled" -lt "$settle_max" ] && [ "$quiet" -lt 2 ]; do
+            sleep "$settle_step"
+            settled=$((settled + settle_step))
+            now=$(df -B1 --output=used / | tail -1)
+            if [ "$now" -lt "$used_after" ]; then quiet=0; else quiet=$((quiet + 1)); fi
+            [ "$now" -ge "$used_after" ] || used_after=$now
+          done
           freed=$(( used_before - used_after ))
           [ "$freed" -ge 0 ] || freed=0
           log info "removed $((n_before - n_after)) of ${n_before} images; root fs used $(numfmt --to=iec "$used_before") -> $(numfmt --to=iec "$used_after") (freed $(numfmt --to=iec "$freed"))"
@@ -450,7 +479,8 @@
             [Service]
             Type=oneshot
             ExecStart=/usr/local/sbin/devhome-image-prune
-            # Up to 1 h waiting for CI, then the prune itself.
+            # Up to 1 h waiting for CI, the prune, then up to 15 min of
+            # snapshot GC settling.
             TimeoutStartSec=2h
         - name: devhome-image-prune.timer
           content: |
