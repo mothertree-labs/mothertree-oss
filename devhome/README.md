@@ -214,7 +214,10 @@ CI to go idle (the update guard, `/etc/mt-updates.d/guard`) and runs
 container uses.
 
 * **Status:** `journalctl -t devhome-image-prune` (images removed, root fs
-  before → after); a skipped or failed day leaves the unit failed.
+  before → after). The "after" figure is read once containerd's snapshot GC
+  settles (up to 15 min), since most of the space is freed after the removals.
+  A skipped day, or any error output from `crictl` (whose per-call timeout is
+  raised from 2 s to 5 min; the unit's overall limit is 2 h), leaves the unit failed.
 * **Run it now:** `sudo systemctl start devhome-image-prune`.
 * **Apply only this:** `ansible-playbook -i … devhome/ansible/box.yml --tags image-prune`.
 
