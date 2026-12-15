@@ -7,6 +7,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Changed
+- **keycloak-magic-link 0.94 → 0.102, signed by phasetwo's new key** (#845).
+  - phasetwo rotated its release-signing key on 2026-11-20. The old key
+    (`51E5BAA1…EB514AFD`) revoked itself that day as compromised ("exposed in
+    public CI logs"). The new key `E4807551FD1AA57F0288882DBCC3366174BD7EF1`
+    is named in p2-inc/keycloak-magic-link commit `db3c873c` (a verified
+    commit, PR #242).
+  - `ci/keys/phasetwo-bot.asc` now holds only the new key, and
+    `magic-link-pin.sh` trusts only its fingerprint. The revoked key is gone,
+    so `--fix` can no longer accept a jar it signed.
+  - The 0.94 jar we ran was signed on 2026-10-27, before the revocation, and
+    stayed pinned by SHA-256 throughout.
+  - The Renovate hold below 0.95 is removed.
+  - Upstream changes 0.95–0.102:
+    - fixes an HTTP 500 for disabled users on Keycloak 26.8 (0.96);
+    - passive (`prompt=none`) requests no longer send magic-link email or
+      create users (0.101);
+    - builds against Keycloak 26.8.2 (0.102);
+    - opt-in options that are off by default: stateless login tokens and
+      skipping the default flow;
+    - Turnstile fixes. We don't use Turnstile.
 - **Host reboots are held to one night a week.** `mt-updates` still installs
   updates every night on every host, but a reboot that a package needs now
   waits for `uu_reboot_day` (default `Tue`, the night between Monday and
