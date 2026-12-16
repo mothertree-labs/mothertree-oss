@@ -255,9 +255,16 @@ The platform has a root `VERSION` file (semver, e.g. `0.8.0`) and a deploy-time 
 - **Format**: `<version>-<short-hash>[-M]` — e.g. `0.8.0-ab292eb` (clean) or `0.8.0-ab292eb-M` (dirty/modified)
 - **Env var**: `RELEASE_VERSION` — exported by `_mt_load_release_version`, injected into portal containers
 - **Endpoint**: `GET /version` on admin and account portals — returns `{ version, environment }` (public, no auth)
-- **Changelog**: `CHANGELOG.md` in repo root, [Keep a Changelog](https://keepachangelog.com/) format
+- **Changelog**: `CHANGELOG.md` in repo root, [Keep a Changelog](https://keepachangelog.com/) format.
 
-To cut a release: update `VERSION`, add a `CHANGELOG.md` entry, commit, tag `v<version>`.
+**A PR never edits `CHANGELOG.md`.** Add a new file `changelog.d/<branch-slug>.<type>.md` instead:
+- `<branch-slug>` is the branch name with `/` → `-`;
+- `<type>` is one of `added`, `changed`, `deprecated`, `removed`, `fixed` or `security`;
+- the body is the entry's `- ` bullets exactly as they should appear under that section, with no headings.
+
+Every PR adds its own file, so two PRs never conflict. They used to conflict on nearly every second merge, because each one inserted at the top of `[Unreleased]`. The `changelog-check` validate step fails malformed fragments and any `CHANGELOG.md` edit that doesn't also change `VERSION`. See `changelog.d/README.md`.
+
+To cut a release: run `scripts/changelog-release <version>`. It folds the fragments into `CHANGELOG.md`, deletes them and writes `VERSION`. Review the diff, commit, then tag `v<version>`.
 
 ## Dependency Updates (Dependabot + Renovate)
 

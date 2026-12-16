@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Cut a release: fold the changelog.d/ fragments into CHANGELOG.md under
+# "## [<version>] - <date>", delete the fragments and write VERSION.
+#
+# Usage: scripts/changelog-release <version> [--date YYYY-MM-DD]
+#
+# Anything still written directly under "## [Unreleased]" (entries from before
+# changelog.d/ existed) moves into the new release, after the fragments, and
+# "## [Unreleased]" is left empty. Review the diff, then commit and tag
+# v<version> (see CLAUDE.md, "Release Versioning").
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=SCRIPTDIR/lib/changelog.sh
+source "${REPO_ROOT}/scripts/lib/changelog.sh"
+
+# Overridable for scripts/tests/changelog-release.test.sh only.
+CHANGELOG="${MT_CHANGELOG_FILE:-${REPO_ROOT}/CHANGELOG.md}"
+FRAG_DIR="${MT_CHANGELOG_DIR:-${REPO_ROOT}/changelog.d}"
+VERSION_FILE="${MT_CHANGELOG_VERSION_FILE:-${REPO_ROOT}/VERSION}"
+
+die() { echo "ERROR: $*" >&2; exit 1; }
+
+version="${1:-}"; shift || true
+date=$(date +%Y-%m-%d)
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --date) date="${2:?--date needs a value}"; shift 2 ;;
+    *) die "unknown argument: $1" ;;
+  esac
+done
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "usage: $0 <major.minor.patch> [--date YYYY-MM-DD]"
+[[ "$date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "--date must be YYYY-MM-DD: $date"
+[ -f "$CHANGELOG" ] || die "not found: $CHANGELOG"
+grep -q "^## \[${version//./\\.}\]" "$CHANGELOG" && die "$version is already in $CHANGELOG"
+[ "$(grep -c '^## \[Unreleased\]$' "$CHANGELOG")" = 1 ] || die "$CHANGELOG needs exactly one '## [Unreleased]' line"
+
+if ! problems=$(mt_changelog_validate_fragments "$FRAG_DIR"); then
+  printf '%s\n' "$problems" >&2
+  die "fix the fragments above first"
+fi
+
+fragments=()
+for f in "$FRAG_DIR"/*.md; do
+  [ -e "$f" ] && [ "$(basename "$f")" != README.md ] && fragments+=("$f")
+done
+
+legacy_text=$(awk '/^## \[Unreleased\]$/{f=1;next} /^## \[/{f=0} f' "$CHANGELOG")
+if [ "${#fragments[@]}" -eq 0 ] && ! grep -q '[^[:space:]]' <<<"$legacy_text"; then
+  die "nothing to release: no fragments in $FRAG_DIR and nothing under [Unreleased]"
+fi
+
+block=$(mt_changelog_render_release "$FRAG_DIR" "$version" "$date")
+
+# Split CHANGELOG.md into: head (through "## [Unreleased]"), the legacy body
+# under it, and the rest (from the next "## [" on).
+tmp=$(mktemp); trap 'rm -f "$tmp"' EXIT
+# The block goes through ENVIRON, not -v: awk -v would interpret backslash
+# escapes in the entries (regexes, Windows paths) and change them.
+MT_CL_BLOCK="$block" awk '
+  function flush_legacy(   i, s, e) {
+    # trim blank lines at both ends of the legacy body
+    s = 1; while (s <= nl && legacy[s] ~ /^[[:space:]]*$/) s++
+    e = nl; while (e >= s && legacy[e] ~ /^[[:space:]]*$/) e--
+    print ""; print ENVIRON["MT_CL_BLOCK"]
+    if (s <= e) { print ""; for (i = s; i <= e; i++) print legacy[i] }
+    print ""
+  }
+  state == 0 { print; if ($0 == "## [Unreleased]") state = 1; next }
+  state == 1 && /^## \[/ { flush_legacy(); state = 2; print; next }
+  state == 1 { legacy[++nl] = $0; next }
+  { print }
+  END { if (state == 1) flush_legacy() }
+' "$CHANGELOG" > "$tmp"
+
+cat "$tmp" > "$CHANGELOG"
+printf '%s\n' "$version" > "$VERSION_FILE"
+for f in "${fragments[@]}"; do
+  if git -C "$FRAG_DIR" ls-files --error-unmatch -- "$(basename "$f")" >/dev/null 2>&1; then
+    git -C "$FRAG_DIR" rm -q -- "$(basename "$f")"
+  else
+    rm -f -- "$f"
+  fi
+done
+
+echo "Released ${version} (${date}): ${#fragments[@]} fragment(s) folded into $(basename "$CHANGELOG"), VERSION written."
+echo "Review 'git diff', then commit and tag v${version}."
