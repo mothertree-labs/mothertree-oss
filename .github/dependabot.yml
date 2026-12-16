@@ -161,7 +161,7 @@ updates:
       base-images:
         patterns: ["*"]
     ignore:
-      # Portals are pinned to node 24 LTS: majors (25, 26, …) are bumped
+      # Portals are pinned to node 26 LTS: majors (27, 28, …) are bumped
       # deliberately in their own branch, not by Dependabot. The 20->25 incident
       # that first motivated this pin was openid-client 5->6 and the
       # connect-redis export shape, not Node itself -- see #404.

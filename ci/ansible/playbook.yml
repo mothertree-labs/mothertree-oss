@@ -29,7 +29,7 @@
     # 1.31 and helm at whatever get-helm-3 installed first).
     # Keep helm/helmfile in step with what operators run locally (prod
     # deploys run from there too).
-    node_major: "24"
+    node_major: "26"
     terraform_version: "1.17.2"
     terraform_sha256: "e6f16b2f0b137ee5729caa8c4e79a3bae4ee261acd198a1fcfa8584a6296605b"
     helm_version: "4.3.2"
