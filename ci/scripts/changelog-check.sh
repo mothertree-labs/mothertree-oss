@@ -38,6 +38,11 @@ elif [ -n "${CI_COMMIT_TARGET_BRANCH:-}" ]; then
   git fetch origin "${CI_COMMIT_TARGET_BRANCH}" --depth=1 2>/dev/null || true
   BASE_REF="origin/${CI_COMMIT_TARGET_BRANCH}"
 elif [ "${CI_COMMIT_BRANCH:-}" = "main" ]; then
+  # Woodpecker's clone is shallow (depth 1), so HEAD~1 is not there: deepen it
+  # by one commit first. Without this the diff fails and, failing closed, the
+  # step blocked the main pipeline and with it deploy-prod (pipeline 275).
+  git rev-parse -q --verify 'HEAD~1^{commit}' >/dev/null \
+    || git fetch -q --deepen=1 origin || true
   BASE_REF="HEAD~1"
 else
   git fetch origin main --depth=1 2>/dev/null || true

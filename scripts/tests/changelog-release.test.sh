@@ -139,6 +139,18 @@ check && fail "malformed fragment fails" || ok "malformed fragment fails"
 (cd "$R" && MT_CHANGELOG_BASE_REF=no-such-ref ci/scripts/changelog-check.sh >/dev/null 2>&1) \
   && fail "undiffable base fails closed" || ok "undiffable base fails closed"
 
+echo "== changelog-check on a shallow main clone (Woodpecker push pipeline)"
+R=$(new_repo shallow)
+printf -- '- Fine.\n' > "$R/changelog.d/x.changed.md"; git -C "$R" add -A; git -C "$R" commit -qm frag
+S="$TMP/shallow-clone"; git clone -q --depth=1 "file://$R" "$S"
+git -C "$S" rev-parse -q --verify 'HEAD~1^{commit}' >/dev/null && fail "fixture is shallow" || ok "fixture is shallow (no HEAD~1)"
+(cd "$S" && CI_COMMIT_BRANCH=main ci/scripts/changelog-check.sh >/dev/null 2>&1) \
+  && ok "main push passes in a shallow clone" || fail "main push passes in a shallow clone"
+printf -- '- direct\n' >> "$R/CHANGELOG.md"; git -C "$R" commit -qam direct
+S2="$TMP/shallow-clone2"; git clone -q --depth=1 "file://$R" "$S2"
+(cd "$S2" && CI_COMMIT_BRANCH=main ci/scripts/changelog-check.sh >/dev/null 2>&1) \
+  && fail "main push with a direct CHANGELOG edit fails in a shallow clone" || ok "main push with a direct CHANGELOG edit fails in a shallow clone"
+
 echo "== this repo's own changelog.d/ is valid"
 # shellcheck source=SCRIPTDIR/../lib/changelog.sh
 source "$ROOT/scripts/lib/changelog.sh"
