@@ -203,6 +203,30 @@ a reboot inside the window kills the watchdog without restoring. If the
 watchdog does roll back, the box is on its previous network again, which may be
 the un-isolated LAN; check `ip -br a` before trusting the isolation.
 
+## Upgrading k3s
+
+`box.yml` only creates the cluster, so a new `k3s_image` pin upgrades nothing
+on an existing box, and k3d cannot change a server node's image. Upgrade in
+place instead, while CI is idle, one minor version at a time:
+
+```bash
+sudo devhome/scripts/k3s-node-upgrade.sh rancher/k3s:<tag>   # e.g. v1.37.3-k3s1
+```
+
+The script replaces the node container with one on the new image that takes
+over the old container's volumes, so the datastore, certificates, cached
+images and every deployed tenant stay. It waits for the node to be Ready on the
+new version and prints a backup dir that holds a snapshot of the k3s server
+dir and the pod list from before. Roll back with
+`sudo BK=<backup dir> devhome/scripts/k3s-node-upgrade.sh --rollback`. Once
+the new version has run CI cleanly, `docker rm k3d-devhome-server-0-prev`
+(without `-v`: the volumes are shared) and delete the backup dir, which holds
+the cluster's CA keys, token and Secrets. Then bump `k3s_image` in `box.yml` to
+the same tag, so a rebuilt box gets it. Pick a tag from k3s's stable channel
+(`https://update.k3s.io/v1-release/channels`), not just the newest GitHub
+release, which may still be a prerelease, and keep the minor version at or
+below prod's Kubernetes.
+
 ## Cluster image pruning
 
 Kubelet only garbage-collects unused images at 85% of the filesystem under

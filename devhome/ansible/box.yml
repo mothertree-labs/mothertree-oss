@@ -35,7 +35,7 @@
     # host-base wired/WiFi interfaces when set (WiFi only on a non-VLAN box).
     devhome_uplink_ifaces: "{{ ([ansible_facts['default_ipv4']['interface']] + [devhome_wired_iface | default('')] + [devhome_wifi_iface | default('')]) | select | unique | list }}"
     k3d_version: "v5.9.0"
-    k3s_image: "rancher/k3s:v1.36.6-k3s1"
+    k3s_image: "rancher/k3s:v1.37.3-k3s1"
     devhome_upstream_dns: ["1.1.1.1", "8.8.8.8"]
     devhome_dns_passthrough: []
     # Beszel monitoring agent (tasks/beszel-agent.yml). Off unless the private
