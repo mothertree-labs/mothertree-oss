@@ -1,0 +1,1 @@
+- devhome's k3s is 1.37.3 (was 1.36.6), the same minor version as prod. `box.yml` only creates the cluster, so the new `devhome/scripts/k3s-node-upgrade.sh` upgrades the existing node in place: it moves the node's volumes to a container on the new image, so the cluster's data and every deployed tenant survive, and it can roll back. See devhome/README.md, "Upgrading k3s".
