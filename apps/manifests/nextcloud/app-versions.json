@@ -22,9 +22,9 @@
       "sha256": "6b99d44ae45cd77f03b052da9aad63dea8adf58f50be4f8d0b8765821ef5ef28"
     },
     "notify_push": {
-      "version": "1.4.2",
-      "url": "https://github.com/nextcloud-releases/notify_push/releases/download/v1.4.2/notify_push-v1.4.2.tar.gz",
-      "sha256": "4bd2d62de2de3814e399297bc2443ed127a3ca730e540976a959c0b5a89cc380"
+      "version": "1.5.1",
+      "url": "https://github.com/nextcloud-releases/notify_push/releases/download/v1.5.1/notify_push-v1.5.1.tar.gz",
+      "sha256": "0208e05578bb83cdfc0bc1e8e5004345c13be278d164d1873dee7f2cd75b2eb8"
     },
     "integration_google": {
       "version": "4.4.0",
