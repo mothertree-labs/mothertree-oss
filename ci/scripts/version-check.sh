@@ -8,17 +8,22 @@ set -euo pipefail
 
 echo "--- :label: Checking VERSION bumps"
 
+# --depth=1 only on a clone that is already shallow (Woodpecker's): on a
+# developer's full clone it would make the whole repository shallow.
+FETCH_DEPTH=""
+[ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = true ] && FETCH_DEPTH="--depth=1"
+
 # Determine base ref for diffing
 if [ -n "${CI_COMMIT_TARGET_BRANCH:-}" ]; then
   # PR: diff against target branch
-  git fetch origin "${CI_COMMIT_TARGET_BRANCH}" --depth=1 2>/dev/null || true
+  git fetch origin "${CI_COMMIT_TARGET_BRANCH}" $FETCH_DEPTH 2>/dev/null || true
   BASE_REF="origin/${CI_COMMIT_TARGET_BRANCH}"
 elif [ "${CI_COMMIT_BRANCH:-}" = "main" ]; then
   # Main branch: diff against previous commit
   BASE_REF="HEAD~1"
 else
   # Feature branch (not a PR): diff against main
-  git fetch origin main --depth=1 2>/dev/null || true
+  git fetch origin main $FETCH_DEPTH 2>/dev/null || true
   BASE_REF="origin/main"
 fi
 

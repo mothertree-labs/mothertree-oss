@@ -155,6 +155,17 @@ S2="$TMP/shallow-clone2"; git clone -q --depth=1 "file://$R" "$S2"
 (cd "$S2" && env -u CI_COMMIT_TARGET_BRANCH -u MT_CHANGELOG_BASE_REF CI_COMMIT_BRANCH=main ci/scripts/changelog-check.sh >/dev/null 2>&1) \
   && fail "main push with a direct CHANGELOG edit fails in a shallow clone" || ok "main push with a direct CHANGELOG edit fails in a shallow clone"
 
+echo "== changelog-check run locally leaves a full clone full"
+# It used to fetch origin/main with --depth=1 everywhere, which turned a
+# developer's checkout shallow (`git pull` then failed: unrelated histories).
+F="$TMP/full-clone"; git clone -q "file://$R" "$F"
+git -C "$F" switch -qc feat
+printf -- '- Local.\n' > "$F/changelog.d/feat.changed.md"; git -C "$F" add -A; git -C "$F" commit -qm local
+(cd "$F" && ci/scripts/changelog-check.sh >/dev/null 2>&1) \
+  && ok "feature branch passes locally" || fail "feature branch passes locally"
+[ "$(git -C "$F" rev-parse --is-shallow-repository)" = false ] \
+  && ok "full clone stays full" || fail "full clone stays full (check made it shallow)"
+
 echo "== this repo's own changelog.d/ is valid"
 # shellcheck source=SCRIPTDIR/../lib/changelog.sh
 source "$ROOT/scripts/lib/changelog.sh"
