@@ -31,11 +31,16 @@ if ! problems=$(mt_changelog_validate_fragments changelog.d); then
   FAIL=1
 fi
 
+# --depth=1 only on a clone that is already shallow (Woodpecker's): on a
+# developer's full clone it would make the whole repository shallow.
+FETCH_DEPTH=""
+[ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = true ] && FETCH_DEPTH="--depth=1"
+
 # Same base-ref logic as ci/scripts/version-check.sh.
 if [ -n "${MT_CHANGELOG_BASE_REF:-}" ]; then
   BASE_REF="$MT_CHANGELOG_BASE_REF"          # tests
 elif [ -n "${CI_COMMIT_TARGET_BRANCH:-}" ]; then
-  git fetch origin "${CI_COMMIT_TARGET_BRANCH}" --depth=1 2>/dev/null || true
+  git fetch origin "${CI_COMMIT_TARGET_BRANCH}" $FETCH_DEPTH 2>/dev/null || true
   BASE_REF="origin/${CI_COMMIT_TARGET_BRANCH}"
 elif [ "${CI_COMMIT_BRANCH:-}" = "main" ]; then
   # Woodpecker's clone is shallow (depth 1), so HEAD~1 is not there: deepen it
@@ -45,7 +50,7 @@ elif [ "${CI_COMMIT_BRANCH:-}" = "main" ]; then
     || git fetch -q --deepen=1 origin || true
   BASE_REF="HEAD~1"
 else
-  git fetch origin main --depth=1 2>/dev/null || true
+  git fetch origin main $FETCH_DEPTH 2>/dev/null || true
   BASE_REF="origin/main"
 fi
 echo "Base ref: ${BASE_REF}"
