@@ -1,0 +1,1 @@
+- Admin and account portals import `rateLimit` as express-rate-limit's named export; the default export, deprecated in 8.7.6, logged `WRN_ERL_DEPRECATED_DEFAULT_EXPORT` at every portal start and is removed in the library's next major.
