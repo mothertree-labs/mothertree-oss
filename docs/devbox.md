@@ -254,6 +254,13 @@ means a merged change broke the devbox.
 - **`doctor` says `*.localhost` does not resolve**: add the hosts you need
   to `/etc/hosts` (`127.0.0.1 admin.devbox.mothertree.localhost` and so on),
   or use a distro with systemd-resolved.
+- **Pods crash-loop with name-resolution errors** (`wget: bad address`, `Failed
+  to resolve 'pypi.org'`, an OIDC portal failing to reach Keycloak): the k3d
+  node copied the host's DNS at cluster creation, so a later host DNS change
+  (DHCP lease, VPN, Wi-Fi switch) leaves it with stale resolvers. `scripts/devbox
+  doctor` reports "the k3d node cannot resolve names"; `scripts/devbox up`
+  restarts the node to pick up the current host DNS, or run `docker restart
+  k3d-devbox-server-0` and delete the stuck pods.
 - **Certificate warnings in the browser**: the CA is not in your browser's
   store. Run `scripts/devbox init` again (it re-runs `mkcert -install` with the
   system and NSS stores) and restart the browser. Snap-packaged Firefox keeps
