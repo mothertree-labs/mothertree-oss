@@ -181,6 +181,16 @@ cmd_doctor() {
       warn "admin.${DEVBOX_HOST_SUFFIX} does not resolve (needs systemd-resolved or an /etc/hosts entry; Ubuntu 18.04 does not)"; bad=1
     fi
   fi
+  # Docker copies the host's resolvers into the node container at start, so a
+  # later host DNS change leaves the cluster unable to resolve external names.
+  if k3d cluster list "$DEVBOX_CLUSTER" >/dev/null 2>&1 \
+    && [ "$(docker inspect -f '{{.State.Running}}' "k3d-${DEVBOX_CLUSTER}-server-0" 2>/dev/null)" = "true" ]; then
+    if node_dns_ok; then
+      printf '  %-10s %s\n' "node DNS" "resolves"
+    else
+      warn "the k3d node cannot resolve names (host DNS changed since it started). Fix: docker restart k3d-${DEVBOX_CLUSTER}-server-0, or rerun scripts/devbox up"; bad=1
+    fi
+  fi
   # Ports 80/443 on loopback.
   if ! k3d cluster list "$DEVBOX_CLUSTER" >/dev/null 2>&1; then
     for c in 80 443; do
@@ -542,6 +552,27 @@ cache_up() {
   done
 }
 
+# node_dns_ok — Docker copies the host's resolv.conf into the node container
+# when it starts; a later host DNS change (DHCP lease, VPN, Wi-Fi switch)
+# leaves CoreDNS forwarding to dead resolvers and every pod that resolves
+# external names (Keycloak's magic-link download, Synapse's pip install)
+# crash-looping. A query from the node itself is enough to spot it.
+node_dns_ok() {
+  docker exec "k3d-${DEVBOX_CLUSTER}-server-0" nslookup pypi.org >/dev/null 2>&1
+}
+
+# wait_node_ready — right after a node container restart the API can refuse
+# connections for a few seconds; retry instead of failing under set -e.
+wait_node_ready() {
+  local i
+  for i in $(seq 1 60); do
+    kubectl --kubeconfig "$DEVBOX_DIR/kubeconfig.devbox.yaml" wait \
+      --for=condition=Ready node --all --timeout=5s >/dev/null 2>&1 && return 0
+    sleep 3
+  done
+  return 1
+}
+
 # cache_attach — put the k3d node on the cache network so the mirror names
 # resolve. A new node starts before it can be attached; the few images k3s
 # pulls in that window come from the upstream (containerd's fallback).
@@ -616,7 +647,16 @@ cluster_up() {
   fi
   cache_attach
   ( umask 077; k3d kubeconfig get "$DEVBOX_CLUSTER" > "$DEVBOX_DIR/kubeconfig.devbox.yaml" )
-  kubectl --kubeconfig "$DEVBOX_DIR/kubeconfig.devbox.yaml" wait --for=condition=Ready node --all --timeout=120s >/dev/null
+  wait_node_ready || die "The k3d node did not become Ready"
+  # A node keeps the resolvers it was started with; restart it if the host's
+  # DNS changed since (the pods, including CoreDNS, get the fresh file too).
+  if ! node_dns_ok; then
+    info "The k3d node cannot resolve names (host DNS changed); restarting it ..."
+    docker restart "k3d-${DEVBOX_CLUSTER}-server-0" >/dev/null
+    wait_node_ready || die "The k3d node did not become Ready after the DNS repair restart"
+    kubectl --kubeconfig "$DEVBOX_DIR/kubeconfig.devbox.yaml" -n kube-system rollout status deploy/coredns --timeout=120s >/dev/null || true
+    node_dns_ok || die "The cluster still cannot resolve names — check the host's DNS (/etc/resolv.conf)"
+  fi
   ok "Cluster ready"
 }
 
