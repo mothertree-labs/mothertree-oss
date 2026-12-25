@@ -34,7 +34,7 @@ cd e2e
 npm ci --ignore-scripts
 # System deps (libnss3, libatk, etc.) are pre-installed by Ansible.
 # Only download the Chromium browser binary if not already cached.
-npx playwright install chromium
+../ci/scripts/playwright-install-chromium.sh
 
 SHARD_ARG=""
 if [[ -n "${E2E_SHARD:-}" ]]; then

@@ -79,7 +79,7 @@ echo "--- devbox cache status"
 echo "--- Login spec against the devbox"
 export PLAYWRIGHT_BROWSERS_PATH=/tmp/playwright-browsers
 mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"
-( cd "$REPO_ROOT/e2e" && npm ci --no-audit --no-fund && npx playwright install chromium )
+( cd "$REPO_ROOT/e2e" && npm ci --no-audit --no-fund && "$REPO_ROOT/ci/scripts/playwright-install-chromium.sh" )
 # Run the spec as a developer would: without CI set, global-setup creates the
 # e2e-local-* users through scripts/dev-test-users.sh against the devbox, as
 # there is no pipeline-scoped user provisioning for it.

@@ -113,7 +113,7 @@ if [ "${CI:-}" = "true" ]; then
 else
   [ -d node_modules ] || npm ci --ignore-scripts
 fi
-npx playwright install chromium
+../ci/scripts/playwright-install-chromium.sh
 
 # `localhost`, not 127.0.0.1: WebAuthn needs a secure context and a domain RP ID.
 KC_THEME_TEST_URL="http://localhost:${http_port}" \
