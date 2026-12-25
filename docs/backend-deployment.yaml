@@ -129,6 +129,13 @@ spec:
               secretKeyRef:
                 name: docs-secrets
                 key: OIDC_RP_CLIENT_SECRET
+          # Resource-server introspection client is the same docs-app client;
+          # docs-config sets OIDC_RS_CLIENT_ID=docs-app.
+          - name: OIDC_RS_CLIENT_SECRET
+            valueFrom:
+              secretKeyRef:
+                name: docs-secrets
+                key: OIDC_RP_CLIENT_SECRET
           # SMTP credentials — tenant Stalwart submission listener on port 588.
           # Secret is written by scripts/provision-smtp-service-accounts.
           # `optional: true` lets the pod start on a fresh tenant before the

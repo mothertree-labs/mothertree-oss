@@ -11,6 +11,7 @@
 #   ACCOUNT_PORTAL_IMAGE - Full image ref
 #   ROUNDCUBE_IMAGE      - Full image ref
 #   PERF_IMAGE           - Full image ref
+#   DOCS_MCP_IMAGE       - Full image ref
 #
 # Override precedence (highest to lowest):
 #   1. Existing env var (e.g., ADMIN_PORTAL_IMAGE_TAG=0.2.0)
@@ -62,4 +63,5 @@ _mt_load_image_tags() {
   export ACCOUNT_PORTAL_IMAGE="${ACCOUNT_PORTAL_IMAGE:-${registry}/mothertree-account-portal:${ACCOUNT_PORTAL_IMAGE_TAG:-latest}}"
   export ROUNDCUBE_IMAGE="${ROUNDCUBE_IMAGE:-${registry}/mothertree-roundcube:${ROUNDCUBE_IMAGE_TAG:-latest}}"
   export PERF_IMAGE="${PERF_IMAGE:-${registry}/mothertree-perf:${PERF_IMAGE_TAG:-latest}}"
+  export DOCS_MCP_IMAGE="${DOCS_MCP_IMAGE:-${registry}/mothertree-docs-mcp:${DOCS_MCP_IMAGE_TAG:-latest}}"
 }

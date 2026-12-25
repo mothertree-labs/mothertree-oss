@@ -508,7 +508,23 @@ print_success "No document depends on legacy content"
 print_status "Applying y-provider deployment and service to namespace $NS_DOCS..."
 mt_apply kubectl apply -f <(sed "s/namespace: docs/namespace: $NS_DOCS/g" "$REPO_ROOT/docs/health-sidecar-configmap.yaml")
 # Uses envsubst for replica count from tenant config
-mt_apply kubectl apply -f <(envsubst '${YPROVIDER_MIN_REPLICAS}' < "$REPO_ROOT/docs/y-provider-deployment.yaml" | sed "s/namespace: docs/namespace: $NS_DOCS/g")
+YPROVIDER_MANIFEST=$(mktemp)
+envsubst '${YPROVIDER_MIN_REPLICAS}' < "$REPO_ROOT/docs/y-provider-deployment.yaml" | \
+  sed "s/namespace: docs/namespace: $NS_DOCS/g" > "$YPROVIDER_MANIFEST"
+# y-provider verifies the backend's admin JWT against
+# ${COLLABORATION_BACKEND_BASE_URL}/api/v1.0/jwks, which on a devbox is the
+# public HTTPS name signed by the local CA. Node verifies TLS with its bundled
+# roots, so without the CA the JWKS fetch fails and every conversion returns
+# "Unauthorized: Invalid API Key" (the verification error is swallowed).
+if mt_is_local_edge; then
+  print_status "edge local: y-provider trusts the local CA for the backend JWKS (NODE_EXTRA_CA_CERTS)"
+  # shellcheck source=../scripts/lib/local-ca.sh
+  source "${REPO_ROOT}/scripts/lib/local-ca.sh"
+  mt_local_ca_publish_configmap "$NS_DOCS"
+  mt_local_ca_trust "$YPROVIDER_MANIFEST" docs NODE_EXTRA_CA_CERTS || { rm -f "$YPROVIDER_MANIFEST"; exit 1; }
+fi
+mt_apply kubectl apply -f "$YPROVIDER_MANIFEST"
+rm -f "$YPROVIDER_MANIFEST"
 mt_apply kubectl apply -f <(sed "s/namespace: docs/namespace: $NS_DOCS/g" "$REPO_ROOT/docs/y-provider-service.yaml")
 # Restart to ensure ConfigMap changes are picked up (wait in background, check later)
 if mt_has_changes; then
@@ -570,6 +586,21 @@ if [ -f "$REPO_ROOT/docs/superuser-job.yaml" ]; then
 else
   print_status "Skipping superuser creation (manifest not present)"
 fi
+
+# Step 13b: Deploy the docs-mcp service (minimal MCP tools for search/read)
+# Runs in the docs namespace and forwards the caller's bearer token to the
+# backend's /external_api (OIDC resource server, enabled in docs-config).
+source "${REPO_ROOT}/scripts/lib/image-tags.sh"
+_mt_load_image_tags
+export DOCS_MCP_IMAGE
+print_status "Deploying docs-mcp service to namespace $NS_DOCS..."
+mt_apply kubectl apply -f <(envsubst '${NS_DOCS} ${DOCS_MCP_IMAGE} ${DOCS_HOST}' \
+  < "$REPO_ROOT/apps/manifests/docs/docs-mcp.yaml.tpl")
+if ! kubectl -n "$NS_DOCS" rollout status deployment/docs-mcp --timeout=120s; then
+  print_error "docs-mcp rollout did not complete"
+  exit 1
+fi
+print_success "docs-mcp deployed"
 
 # Step 14: Verify deployment
 print_status "Verifying Docs deployment..."
