@@ -13,4 +13,4 @@ cd e2e
 npm ci --ignore-scripts
 # System deps (libnss3, libatk, etc.) are pre-installed by Ansible.
 # Only download the Chromium browser binary here.
-npx playwright install chromium
+../ci/scripts/playwright-install-chromium.sh

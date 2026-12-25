@@ -1,0 +1,2 @@
+- **CI no longer hangs installing Chromium on Node 26.** Playwright 1.58.2 → 1.66.1 in `e2e/` and `perf/playwright/`: 1.58 downloaded the browser and then hung while unpacking it (microsoft/playwright#40724), which showed up once the CI host's browser cache was empty.
+  - Every CI browser install now goes through `ci/scripts/playwright-install-chromium.sh`, which gives up after 5 minutes instead of holding the pipeline for 90.
