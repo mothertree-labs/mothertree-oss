@@ -114,6 +114,20 @@ data:
   LOGIN_REDIRECT_URL: "https://${DOCS_HOST}"
   LOGOUT_REDIRECT_URL: "https://${DOCS_HOST}"
 
+  # OIDC resource server for docs-mcp: the MCP service forwards the caller's
+  # Open WebUI/Keycloak access token unchanged to /external_api/v1.0. Docs
+  # introspects it as docs-app (the open-webui client carries an audience mapper
+  # adding docs-app to its access tokens) and applies normal document ACLs.
+  OIDC_RESOURCE_SERVER_ENABLED: "True"
+  OIDC_OP_URL: "https://${AUTH_HOST}/realms/${TENANT_KEYCLOAK_REALM}"
+  OIDC_OP_INTROSPECTION_ENDPOINT: "${KEYCLOAK_INTERNAL_URL}/realms/${TENANT_KEYCLOAK_REALM}/protocol/openid-connect/token/introspect"
+  OIDC_RS_CLIENT_ID: "docs-app"
+  OIDC_RS_AUDIENCE_CLAIM: "client_id"
+  OIDC_RS_ALLOWED_AUDIENCES: "open-webui"
+  # Actions exposed through /external_api/v1.0 for the MCP tools (Python
+  # literal, not JSON: settings' DictValue parses with ast.literal_eval).
+  EXTERNAL_API: '{"documents":{"enabled":True,"actions":["list","retrieve","children","search","formatted_content"]},"users":{"enabled":True,"actions":["get_me"]}}'
+
   # Account portal URL (for guest invitation email links) — the /guest-landing
   # route lives on the account portal, NOT the admin portal
   ACCOUNT_PORTAL_URL: "https://${ACCOUNT_HOST}"

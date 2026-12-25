@@ -31,7 +31,7 @@
 #                           default llama3.2:1b) or minimal (portals only).
 #                           Remembered in .devbox/profile and .devbox/llm-model.
 #   up                      cluster + PostgreSQL + images + deploy_infra + create_env
-#   build <component>       build a local image (admin-portal, account-portal) and import it
+#   build <component>       build a local image (admin-portal, account-portal, roundcube, docs-mcp) and import it
 #   deploy <app>            run one apps/deploy-<app>.sh against the devbox
 #   e2e <spec> [args]       run Playwright spec(s) against the devbox
 #   users <args>            scripts/dev-test-users.sh against the devbox (e.g. users list)
@@ -284,6 +284,7 @@ gen_tenant_config() {
     (.. | select(has("max_replicas")) | .max_replicas) = 1 |
     .resources.keycloak.replicas = 1 |
     .resources.redis.replicas = 0 |
+    .resources.llm.storage_size = "2Gi" |
     .alerting.oncall_email = "devbox@localhost" |
     .features = {
       "jitsi_enabled": (strenv(FILES) == "true"),
@@ -787,9 +788,10 @@ cmd_up() {
   # cluster, which starts without the imported images.
   local feature comp var tag node_images
   node_images=$(docker exec "k3d-${DEVBOX_CLUSTER}-server-0" ctr -n k8s.io images ls -q 2>/dev/null || true)
-  for comp in admin-portal account-portal roundcube; do
+  for comp in admin-portal account-portal roundcube docs-mcp; do
     feature="${comp//-/_}_enabled"
     [ "$comp" = "roundcube" ] && feature="webmail_enabled"
+    [ "$comp" = "docs-mcp" ] && feature="docs_enabled"
     if [ "$(yq ".features.${feature}" "$DEVBOX_DIR/tenants/$DEVBOX_TENANT/$DEVBOX_ENV.config.yaml")" = "true" ]; then
       var="$(printf '%s' "${comp//-/_}" | tr '[:lower:]' '[:upper:]')_IMAGE"
       # Absent before the first build: sed would exit 2 and, under pipefail,
@@ -852,13 +854,14 @@ import_image() {
 }
 
 cmd_build() {
-  local comp="${1:?Usage: scripts/devbox build <admin-portal|account-portal|roundcube>}"
+  local comp="${1:?Usage: scripts/devbox build <admin-portal|account-portal|roundcube|docs-mcp>}"
   load_env
   local version_file
   case "$comp" in
     admin-portal|account-portal) version_file="$REPO_ROOT/apps/$comp/VERSION" ;;
     roundcube) version_file="$REPO_ROOT/apps/docker/roundcube/VERSION" ;;
-    *) die "build supports admin-portal, account-portal and roundcube" ;;
+    docs-mcp) version_file="$REPO_ROOT/apps/docs-mcp/VERSION" ;;
+    *) die "build supports admin-portal, account-portal, roundcube and docs-mcp" ;;
   esac
   local version tag var
   version=$(tr -d '[:space:]' < "$version_file")
@@ -873,6 +876,9 @@ cmd_build() {
     git -C "$REPO_ROOT" submodule update --init submodules/roundcubemail-plugins-kolab submodules/mailvelope_client
     IMAGE_TAG="$tag" PUSH=false PLATFORMS="linux/$(docker version -f '{{.Server.Arch}}')" \
       "$REPO_ROOT/apps/scripts/build-roundcube-image.sh"
+  elif [ "$comp" = "docs-mcp" ]; then
+    IMAGE_TAG="$tag" PUSH=false PLATFORMS="linux/$(docker version -f '{{.Server.Arch}}')" \
+      "$REPO_ROOT/ci/scripts/build-docs-mcp.sh"
   else
     IMAGE_TAG="$tag" PUSH=false "$REPO_ROOT/ci/scripts/build-$comp.sh"
   fi

@@ -64,6 +64,16 @@ spec:
             # (where a pre-existing "{}" row would otherwise shadow the env).
             - name: DEFAULT_MODEL_PARAMS
               value: '{"function_calling": "legacy"}'
+            # Stop models that loop on repeated tool calls; Open WebUI defaults
+            # to 1024 iterations, which lets a small model spin indefinitely.
+            - name: CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS
+              value: "8"
+            # Attach the tenant docs-mcp connector to new chats by default
+            # (model meta.toolIds; merged into every model by Open WebUI's
+            # default model metadata). Rendered by deploy-llm-webui.sh; {} when
+            # docs_enabled is false.
+            - name: DEFAULT_MODEL_METADATA
+              value: '${DOCS_MCP_DEFAULT_MODEL_METADATA}'
             - name: OAUTH_CLIENT_ID
               value: "open-webui"
             - name: OAUTH_CLIENT_SECRET
@@ -112,6 +122,12 @@ spec:
             # the battle/vote feature, so keep it out of users' model lists.
             - name: ENABLE_EVALUATION_ARENA_MODELS
               value: "false"
+            # MCP connector for the tenant's docs-mcp service (search/read Docs
+            # documents as the signed-in user). auth_type=system_oauth forwards
+            # the user's Keycloak access token to docs-mcp. Rendered by
+            # deploy-llm-webui.sh; empty list when docs_enabled is false.
+            - name: TOOL_SERVER_CONNECTIONS
+              value: '${DOCS_MCP_TOOL_SERVER_CONNECTIONS}'
           volumeMounts:
             - name: llm-data
               mountPath: /app/backend/data
@@ -121,6 +137,15 @@ spec:
               memory: "${LLM_MEMORY_REQUEST}"
             limits:
               memory: "${LLM_MEMORY_LIMIT}"
+          # First start downloads the embedding model from HuggingFace; allow
+          # up to 10 minutes before liveness/readiness start failing it (a
+          # 120s liveness delay could restart the pod mid-download and wipe
+          # the emptyDir cache, restarting the download from zero).
+          startupProbe:
+            tcpSocket:
+              port: 8080
+            periodSeconds: 10
+            failureThreshold: 60
           readinessProbe:
             tcpSocket:
               port: 8080

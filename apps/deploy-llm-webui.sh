@@ -138,8 +138,48 @@ else
         -H "Authorization: Bearer $TOKEN" \
         -H "Content-Type: application/json" \
         -d "$CLIENT_CONFIG" > /dev/null
+    CLIENT_UUID=$(curl -s "$KEYCLOAK_URL/admin/realms/$TENANT_KEYCLOAK_REALM/clients?clientId=open-webui" \
+        -H "Authorization: Bearer $TOKEN" | jq -r '.[0].id // empty')
+fi
+if [ -z "$CLIENT_UUID" ] || [ "$CLIENT_UUID" = "null" ]; then
+    print_error "Could not resolve the open-webui client id in realm $TENANT_KEYCLOAK_REALM"
+    exit 1
 fi
 print_success "Open WebUI OIDC client configured"
+
+# The docs-mcp service forwards the user's Open WebUI access token to Docs'
+# external API. Keycloak 26.8 only allows a confidential client to introspect
+# a token whose audience includes it, so add docs-app to open-webui tokens
+# (Docs' resource server introspects as the docs-app client).
+if [ "${DOCS_ENABLED:-false}" = "true" ]; then
+    print_status "Ensuring open-webui token audience includes docs-app..."
+    MAPPER_ID=$(curl -s "$KEYCLOAK_URL/admin/realms/$TENANT_KEYCLOAK_REALM/clients/$CLIENT_UUID/protocol-mappers/models" \
+        -H "Authorization: Bearer $TOKEN" | jq -r '.[] | select(.name == "docs-app-audience") | .id // empty')
+    MAPPER_CONFIG=$(jq -cn '{
+        name: "docs-app-audience",
+        protocol: "openid-connect",
+        protocolMapper: "oidc-audience-mapper",
+        consentRequired: false,
+        config: {
+            "included.client.audience": "docs-app",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "lightweight.claim": "false"
+        }
+    }')
+    if [ -z "$MAPPER_ID" ] || [ "$MAPPER_ID" = "null" ]; then
+        MAPPER_CODE=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
+            "$KEYCLOAK_URL/admin/realms/$TENANT_KEYCLOAK_REALM/clients/$CLIENT_UUID/protocol-mappers/models" \
+            -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "$MAPPER_CONFIG")
+        [ "$MAPPER_CODE" = "201" ] || { print_error "Failed to create docs-app audience mapper (HTTP $MAPPER_CODE)"; exit 1; }
+    else
+        MAPPER_CODE=$(curl -s -o /dev/null -w "%{http_code}" -X PUT \
+            "$KEYCLOAK_URL/admin/realms/$TENANT_KEYCLOAK_REALM/clients/$CLIENT_UUID/protocol-mappers/models/$MAPPER_ID" \
+            -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "$MAPPER_CONFIG")
+        [ "$MAPPER_CODE" = "204" ] || { print_error "Failed to update docs-app audience mapper (HTTP $MAPPER_CODE)"; exit 1; }
+    fi
+    print_success "open-webui access tokens carry audience docs-app"
+fi
 
 # Kill the port-forward — no longer needed
 kill $PF_PID 2>/dev/null || true
@@ -297,8 +337,10 @@ export LLM_MODEL
 
 # Choose volume type based on environment.
 # Dev: emptyDir is fine (ephemeral, matches Linode block-storage cap).
-# Prod: PVC survives restarts and avoids conversation data loss.
-if [ "$MT_ENV" = "prod" ]; then
+# Prod and devbox: PVC survives restarts, avoids conversation data loss and
+# keeps Open WebUI's ~900 MB embedding-model cache instead of re-downloading
+# it from HuggingFace on every pod start.
+if [ "$MT_ENV" = "prod" ] || [ "$MT_ENV" = "devbox" ]; then
     LLM_WEBUI_STORAGE_VALUE="persistentVolumeClaim:
             claimName: llm-data-${MT_TENANT}"
     print_status "Creating PVC for Open WebUI data (${LLM_STORAGE_SIZE})..."
@@ -319,6 +361,44 @@ else
     LLM_WEBUI_STORAGE_VALUE="emptyDir: {}"
 fi
 export LLM_WEBUI_STORAGE_VALUE
+
+# Register the tenant docs-mcp connector when Docs is enabled. Open WebUI
+# forwards the signed-in user's Keycloak access token (auth_type=system_oauth)
+# to docs-mcp, which passes it through to Docs' external API.
+if [ "${DOCS_ENABLED:-false}" = "true" ]; then
+  DOCS_MCP_TOOL_SERVER_CONNECTIONS=$(jq -cn --arg url "http://docs-mcp.${NS_DOCS}.svc.cluster.local:8765/mcp" '[{
+    url: $url,
+    path: "",
+    type: "mcp",
+    auth_type: "system_oauth",
+    forward_cookies: false,
+    headers: {},
+    key: "",
+    config: {
+      enable: true,
+      access_grants: [{
+        id: "docs-mcp-user-read",
+        principal_type: "user",
+        principal_id: "*",
+        permission: "read"
+      }]
+    },
+    info: {
+      id: "docs-mcp",
+      name: "Mother Tree Docs",
+      description: "Search and read documents in Mother Tree Docs"
+    }
+  }]')
+  # Disable Open WebUI's built-in tools by default: with native function
+  # calling it injects ~29 extra tool definitions, which overflows an 8k
+  # context model (LM Studio TruncateMiddle drops the conversation, so tool
+  # results never reach the model and it loops on repeated tool calls).
+  DOCS_MCP_DEFAULT_MODEL_METADATA='{"toolIds":["server:mcp:docs-mcp"],"capabilities":{"builtin_tools":false}}'
+else
+  DOCS_MCP_TOOL_SERVER_CONNECTIONS='[]'
+  DOCS_MCP_DEFAULT_MODEL_METADATA='{}'
+fi
+export DOCS_MCP_TOOL_SERVER_CONNECTIONS DOCS_MCP_DEFAULT_MODEL_METADATA
 
 WEBUI_MANIFEST=$(mktemp) || exit 1
 envsubst < "${REPO_ROOT}/apps/manifests/llm/open-webui-tenant.yaml.tpl" > "$WEBUI_MANIFEST"
@@ -410,6 +490,116 @@ PYEOF
     print_success "Legacy function calling enabled (models.default_params.function_calling=legacy)"
 else
     print_warning "open-webui Deployment not found in $NS_LLM — skipped config upsert (run deploy-llm-webui.sh after the app exists)"
+fi
+
+# ---------------------------------------------------------------------------
+# 10b. Ensure the docs-mcp connector is in the Open WebUI config DB
+#
+# The TOOL_SERVER_CONNECTIONS env in the template only seeds a FRESH webui.db.
+# On PVC-backed databases the existing row shadows the env, so merge the
+# desired docs-mcp connection in (preserving other admin-configured servers).
+# ---------------------------------------------------------------------------
+print_status "Ensuring docs-mcp connector is registered in Open WebUI..."
+if kubectl get deployment open-webui -n "$NS_LLM" >/dev/null 2>&1; then
+    kubectl exec -i -n "$NS_LLM" deploy/open-webui -- python3 - <<'PYEOF'
+import json, os, sqlite3, time
+desired = json.loads(os.environ.get("TOOL_SERVER_CONNECTIONS", "[]") or "[]")
+def connection_id(conn):
+    return (conn.get("info") or {}).get("id")
+desired_by_id = {}
+for conn in desired:
+    cid = connection_id(conn)
+    if cid:
+        desired_by_id[cid] = conn
+managed_ids = {"docs-mcp", *desired_by_id}
+db = sqlite3.connect("/app/backend/data/webui.db")
+row = db.execute("SELECT value FROM config WHERE key = 'tool_server.connections'").fetchone()
+try:
+    current = json.loads(row[0]) if row and row[0] else []
+except ValueError:
+    current = []
+# Replace managed connections in place so the list order stays stable and
+# repeated deploys do not rewrite the row when nothing changed.
+merged = []
+seen = set()
+for conn in current:
+    cid = connection_id(conn)
+    if cid in managed_ids:
+        if cid in desired_by_id and cid not in seen:
+            merged.append(desired_by_id[cid])
+            seen.add(cid)
+    else:
+        merged.append(conn)
+for cid, conn in desired_by_id.items():
+    if cid not in seen:
+        merged.append(conn)
+if merged != current:
+    db.execute(
+        "INSERT OR REPLACE INTO config (key, value, updated_at) VALUES (?, ?, ?)",
+        ("tool_server.connections", json.dumps(merged), int(time.time() * 1000)),
+    )
+    db.commit()
+    print("tool_server.connections upserted with docs-mcp")
+else:
+    print("tool_server.connections already current — no change")
+
+# Make the connector selected by default for new chats: merge our tool id into
+# models.default_metadata.toolIds, preserving other default metadata/tools.
+desired_meta = json.loads(os.environ.get("DEFAULT_MODEL_METADATA", "{}") or "{}")
+desired_tool_ids = list(desired_meta.get("toolIds") or [])
+desired_caps = desired_meta.get("capabilities")
+if not isinstance(desired_caps, dict):
+    desired_caps = {}
+
+managed_tool_id = "server:mcp:docs-mcp"
+managed_capability_keys = {"builtin_tools"}
+
+row = db.execute("SELECT value FROM config WHERE key = 'models.default_metadata'").fetchone()
+try:
+    meta = json.loads(row[0]) if row and row[0] else {}
+except ValueError:
+    meta = {}
+if not isinstance(meta, dict):
+    meta = {}
+
+before = json.loads(json.dumps(meta))
+
+existing_tool_ids = list(meta.get("toolIds") or [])
+new_tool_ids = [tid for tid in existing_tool_ids if tid != managed_tool_id]
+for tid in desired_tool_ids:
+    if tid not in new_tool_ids:
+        new_tool_ids.append(tid)
+if new_tool_ids:
+    meta["toolIds"] = new_tool_ids
+else:
+    meta.pop("toolIds", None)
+
+caps = meta.get("capabilities")
+if not isinstance(caps, dict):
+    caps = {}
+caps = dict(caps)
+for key in managed_capability_keys:
+    if key in desired_caps:
+        caps[key] = desired_caps[key]
+    else:
+        caps.pop(key, None)
+if caps:
+    meta["capabilities"] = caps
+else:
+    meta.pop("capabilities", None)
+
+if meta != before:
+    db.execute(
+        "INSERT OR REPLACE INTO config (key, value, updated_at) VALUES (?, ?, ?)",
+        ("models.default_metadata", json.dumps(meta), int(time.time() * 1000)),
+    )
+    db.commit()
+    print("models.default_metadata upserted with docs-mcp defaults")
+else:
+    print("models.default_metadata already current — no change")
+PYEOF
+else
+    print_warning "open-webui Deployment not found in $NS_LLM — skipped docs-mcp connector upsert"
 fi
 
 # ---------------------------------------------------------------------------

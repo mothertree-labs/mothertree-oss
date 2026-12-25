@@ -115,7 +115,7 @@ the devbox, so you can run things like `kubectl get pods -A` or
 | `doctor` | Check tools, docker access, `*.localhost` resolution, ports, memory, browser CA trust |
 | `init [--profile minimal\|standard\|full\|everything] [--llm-model M] [--regenerate]` | Write `.devbox/` and create + trust the local CA. Re-running keeps the secrets, the last profile and the LLM model |
 | `up` | Create or reuse the cluster and PostgreSQL, build missing portal images, run `deploy_infra`, start the S3 gateway and `create_env` |
-| `build <component>` | Build `admin-portal`, `account-portal` or `roundcube` locally and import it |
+| `build <component>` | Build `admin-portal`, `account-portal`, `roundcube` or `docs-mcp` locally and import it |
 | `deploy <app>` | Run `apps/deploy-<app>.sh -e devbox -t devbox` |
 | `e2e <spec> [args]` | Run Playwright against the devbox (with mail on, it port-forwards Stalwart's IMAPS and submission ports for the mail specs); specs for switched-off features skip |
 | `users <args>` | `scripts/dev-test-users.sh` against the devbox |
