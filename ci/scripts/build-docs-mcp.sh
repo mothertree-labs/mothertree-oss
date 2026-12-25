@@ -23,15 +23,21 @@ SRC="$REPO_ROOT/apps/docs-mcp"
 
 echo "Building ${IMAGE_TAG} (platforms=${PLATFORMS}, push=${PUSH})"
 
+# Use `docker build` (not `docker buildx build --push`): a docker-container
+# buildx driver pushes the image straight out of the builder cache and never
+# loads it into the local daemon, so the caller's `docker tag ... :latest` in
+# ci/scripts/build-image.sh fails with "No such image".
+if [[ "${PLATFORMS}" == *,* ]]; then
+  echo "ERROR: PLATFORMS must be a single platform (got '${PLATFORMS}')" >&2
+  exit 1
+fi
+
+docker build --platform "${PLATFORMS}" -t "${IMAGE_TAG}" "${SRC}"
+
 if [[ "${PUSH}" == "true" ]]; then
-  docker buildx build --platform "${PLATFORMS}" -t "${IMAGE_TAG}" --push "${SRC}"
+  docker push "${IMAGE_TAG}"
   echo "Pushed ${IMAGE_TAG}"
 else
-  # --load supports a single platform only; PLATFORMS is native arch on devbox.
-  if [[ "${PLATFORMS}" == *,* ]]; then
-    echo "ERROR: PLATFORMS must be a single platform when PUSH=false (got '${PLATFORMS}')" >&2
-    exit 1
-  fi
-  docker buildx build --platform "${PLATFORMS}" -t "${IMAGE_TAG}" --load "${SRC}"
   echo "Built (local) ${IMAGE_TAG}"
+  echo "Push with: IMAGE_TAG=${IMAGE_TAG} PUSH=true $0"
 fi
