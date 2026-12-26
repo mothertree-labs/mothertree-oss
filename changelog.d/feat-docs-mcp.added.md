@@ -9,3 +9,8 @@
   so restarts no longer re-download the ~900 MB embedding model from
   HuggingFace or reset the database. Added a startup probe for the first-start
   model download and a tool-call iteration cap so models cannot loop forever.
+- **Local devbox MCP server is started with Open WebUI.** When
+  `.devbox/mcp/ctl.sh` and `connection.json` exist, `scripts/devbox up` and
+  `deploy llm-webui` start it, stop it on `down`/`nuke`, and pass its
+  connections to `deploy-llm-webui.sh` so Open WebUI registers them alongside
+  `docs-mcp` and selects them by default.

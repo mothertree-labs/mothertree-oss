@@ -362,11 +362,16 @@ else
 fi
 export LLM_WEBUI_STORAGE_VALUE
 
-# Register the tenant docs-mcp connector when Docs is enabled. Open WebUI
-# forwards the signed-in user's Keycloak access token (auth_type=system_oauth)
-# to docs-mcp, which passes it through to Docs' external API.
+# Register MCP tool servers:
+#  - the tenant docs-mcp connector when Docs is enabled (auth_type=system_oauth
+#    forwards the signed-in user's Keycloak token to docs-mcp, which passes it
+#    through to Docs' external API);
+#  - optional extra connections from MT_LLM_TOOL_SERVER_CONNECTIONS_FILE, a
+#    JSON array of connection objects. scripts/devbox sets this to
+#    .devbox/mcp/connection.json for a host-local MCP server when present.
+_mcp_connections='[]'
 if [ "${DOCS_ENABLED:-false}" = "true" ]; then
-  DOCS_MCP_TOOL_SERVER_CONNECTIONS=$(jq -cn --arg url "http://docs-mcp.${NS_DOCS}.svc.cluster.local:8765/mcp" '[{
+  _docs_mcp_connection=$(jq -cn --arg url "http://docs-mcp.${NS_DOCS}.svc.cluster.local:8765/mcp" '[{
     url: $url,
     path: "",
     type: "mcp",
@@ -389,13 +394,30 @@ if [ "${DOCS_ENABLED:-false}" = "true" ]; then
       description: "Search and read documents in Mother Tree Docs"
     }
   }]')
+  _mcp_connections=$(jq -cn --argjson a "$_mcp_connections" --argjson b "$_docs_mcp_connection" '$a + $b')
+fi
+if [ -n "${MT_LLM_TOOL_SERVER_CONNECTIONS_FILE:-}" ]; then
+  if [ ! -f "$MT_LLM_TOOL_SERVER_CONNECTIONS_FILE" ]; then
+    print_error "MT_LLM_TOOL_SERVER_CONNECTIONS_FILE does not exist: $MT_LLM_TOOL_SERVER_CONNECTIONS_FILE"
+    exit 1
+  fi
+  if ! jq -e 'type == "array" and all(.[]; ((.url // "") | type == "string" and length > 0) and ((.info.id // "") | length > 0))' \
+      "$MT_LLM_TOOL_SERVER_CONNECTIONS_FILE" >/dev/null 2>&1; then
+    print_error "MT_LLM_TOOL_SERVER_CONNECTIONS_FILE must be a JSON array of MCP connections with url and info.id: $MT_LLM_TOOL_SERVER_CONNECTIONS_FILE"
+    exit 1
+  fi
+  _extra_mcp_connections=$(jq -c '.' "$MT_LLM_TOOL_SERVER_CONNECTIONS_FILE")
+  _mcp_connections=$(jq -cn --argjson a "$_mcp_connections" --argjson b "$_extra_mcp_connections" '$a + $b')
+fi
+DOCS_MCP_TOOL_SERVER_CONNECTIONS="$_mcp_connections"
+if [ "$(jq 'length' <<<"$_mcp_connections")" -gt 0 ]; then
   # Disable Open WebUI's built-in tools by default: with native function
   # calling it injects ~29 extra tool definitions, which overflows an 8k
   # context model (LM Studio TruncateMiddle drops the conversation, so tool
   # results never reach the model and it loops on repeated tool calls).
-  DOCS_MCP_DEFAULT_MODEL_METADATA='{"toolIds":["server:mcp:docs-mcp"],"capabilities":{"builtin_tools":false}}'
+  DOCS_MCP_DEFAULT_MODEL_METADATA=$(jq -cn --argjson conns "$_mcp_connections" \
+    '{toolIds: [$conns[] | "server:mcp:\(.info.id)"], capabilities: {builtin_tools: false}}')
 else
-  DOCS_MCP_TOOL_SERVER_CONNECTIONS='[]'
   DOCS_MCP_DEFAULT_MODEL_METADATA='{}'
 fi
 export DOCS_MCP_TOOL_SERVER_CONNECTIONS DOCS_MCP_DEFAULT_MODEL_METADATA
@@ -493,13 +515,14 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 10b. Ensure the docs-mcp connector is in the Open WebUI config DB
+# 10b. Ensure the MCP connectors are in the Open WebUI config DB
 #
 # The TOOL_SERVER_CONNECTIONS env in the template only seeds a FRESH webui.db.
 # On PVC-backed databases the existing row shadows the env, so merge the
-# desired docs-mcp connection in (preserving other admin-configured servers).
+# desired docs-mcp / devbox-local connections in (preserving other
+# admin-configured servers).
 # ---------------------------------------------------------------------------
-print_status "Ensuring docs-mcp connector is registered in Open WebUI..."
+print_status "Ensuring MCP connectors are registered in Open WebUI..."
 if kubectl get deployment open-webui -n "$NS_LLM" >/dev/null 2>&1; then
     kubectl exec -i -n "$NS_LLM" deploy/open-webui -- python3 - <<'PYEOF'
 import json, os, sqlite3, time
@@ -539,7 +562,7 @@ if merged != current:
         ("tool_server.connections", json.dumps(merged), int(time.time() * 1000)),
     )
     db.commit()
-    print("tool_server.connections upserted with docs-mcp")
+    print("tool_server.connections upserted with managed MCP connectors")
 else:
     print("tool_server.connections already current — no change")
 
@@ -551,7 +574,11 @@ desired_caps = desired_meta.get("capabilities")
 if not isinstance(desired_caps, dict):
     desired_caps = {}
 
-managed_tool_id = "server:mcp:docs-mcp"
+managed_tool_ids = {"server:mcp:docs-mcp"}
+for conn in json.loads(os.environ.get("TOOL_SERVER_CONNECTIONS", "[]") or "[]"):
+    cid = connection_id(conn)
+    if cid:
+        managed_tool_ids.add(f"server:mcp:{cid}")
 managed_capability_keys = {"builtin_tools"}
 
 row = db.execute("SELECT value FROM config WHERE key = 'models.default_metadata'").fetchone()
@@ -565,7 +592,7 @@ if not isinstance(meta, dict):
 before = json.loads(json.dumps(meta))
 
 existing_tool_ids = list(meta.get("toolIds") or [])
-new_tool_ids = [tid for tid in existing_tool_ids if tid != managed_tool_id]
+new_tool_ids = [tid for tid in existing_tool_ids if tid not in managed_tool_ids]
 for tid in desired_tool_ids:
     if tid not in new_tool_ids:
         new_tool_ids.append(tid)
@@ -594,12 +621,12 @@ if meta != before:
         ("models.default_metadata", json.dumps(meta), int(time.time() * 1000)),
     )
     db.commit()
-    print("models.default_metadata upserted with docs-mcp defaults")
+    print("models.default_metadata upserted with MCP defaults")
 else:
     print("models.default_metadata already current — no change")
 PYEOF
 else
-    print_warning "open-webui Deployment not found in $NS_LLM — skipped docs-mcp connector upsert"
+    print_warning "open-webui Deployment not found in $NS_LLM — skipped MCP connector upsert"
 fi
 
 # ---------------------------------------------------------------------------

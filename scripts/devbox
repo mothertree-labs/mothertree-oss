@@ -140,6 +140,9 @@ devbox_exports() {
       printf 'export %s=%q\n' "$k" "$v"
     done < "$DEVBOX_DIR/images.env"
   fi
+  if [ -f "$DEVBOX_DIR/mcp/connection.json" ]; then
+    printf 'export %s=%q\n' MT_LLM_TOOL_SERVER_CONNECTIONS_FILE "$DEVBOX_DIR/mcp/connection.json"
+  fi
 }
 load_env() {
   [ -f "$DEVBOX_DIR/infra/devbox.config.yaml" ] || die "No .devbox/ yet — run: scripts/devbox init"
@@ -147,6 +150,29 @@ load_env() {
 }
 
 secret() { yq "$1" "$DEVBOX_DIR/tenants/$DEVBOX_TENANT/$DEVBOX_ENV.secrets.yaml"; }
+
+# mcp_up / mcp_stop — optional host-local MCP server under .devbox/mcp/.
+# When the LLM WebUI is enabled and .devbox/mcp/ctl.sh exists, `up` starts it
+# (and exports connection.json to deploy-llm-webui.sh via devbox_exports) so
+# the connector is registered in Open WebUI at the same time.
+mcp_up() {
+  local ctl="$DEVBOX_DIR/mcp/ctl.sh"
+  [ -x "$ctl" ] || return 0
+  feature_on llm || return 0
+  local out
+  if ! out=$("$ctl" start 2>&1); then
+    [ -n "$out" ] && printf '%s\n' "$out" >&2
+    die "Could not start the local MCP server ($ctl)"
+  fi
+  [ -n "$out" ] && info "$out"
+  ok "Local MCP server ready"
+}
+
+mcp_stop() {
+  local ctl="$DEVBOX_DIR/mcp/ctl.sh"
+  [ -x "$ctl" ] || return 0
+  "$ctl" stop >/dev/null 2>&1 || true
+}
 
 # =============================================================================
 # doctor
@@ -781,6 +807,7 @@ dns_up() {
 cmd_up() {
   load_env
   cluster_up
+  mcp_up
   postgres_up
   # Portal images are always built locally (no registry default in public code,
   # and the published images are amd64-only). Build once; `build` rebuilds.
@@ -898,6 +925,7 @@ cmd_deploy() {
   load_env
   local script="$REPO_ROOT/apps/deploy-${app}.sh"
   [ -x "$script" ] || die "No such deploy script: $script"
+  [ "$app" = "llm-webui" ] && mcp_up
   "$script" -e "$DEVBOX_ENV" -t "$DEVBOX_TENANT" --nesting-level=0
 }
 
@@ -983,6 +1011,12 @@ cmd_status() {
     feature_on jitsi && echo "  Jitsi:         https://jitsi.${DEVBOX_HOST_SUFFIX}"
     feature_on office && echo "  Office:        https://office.${DEVBOX_HOST_SUFFIX}  (open a document in Files)"
     feature_on llm && echo "  LLM chat:      https://llm.${DEVBOX_HOST_SUFFIX}  (model $(yq '.llm.model' "$DEVBOX_DIR/infra/$DEVBOX_ENV.config.yaml"); the first start pulls it)"
+    if feature_on llm && [ -x "$DEVBOX_DIR/mcp/ctl.sh" ]; then
+      local mcp_state="not running" mcp_url=""
+      "$DEVBOX_DIR/mcp/ctl.sh" status >/dev/null 2>&1 && mcp_state="running"
+      mcp_url=$(jq -r '.[0].url // empty' "$DEVBOX_DIR/mcp/connection.json" 2>/dev/null || true)
+      echo "  MCP (local):   ${mcp_url:-.devbox/mcp} ($mcp_state)"
+    fi
     feature_on mail && echo "  Mailpit:       https://${DEVBOX_MAILPIT_HOST}  (user devbox, password: cat $DEVBOX_DIR/mailpit-ui-password) — mail to non-devbox addresses"
     feature_on mail && echo "  Mail (IMAP):   kubectl -n tn-$DEVBOX_TENANT-mail port-forward svc/stalwart 1993:993  (IMAPS)"
     { feature_on matrix || feature_on docs || feature_on files || feature_on mail; } && echo "  S3:            https://${DEVBOX_S3_HOST}  (key: yq .s3_docs $DEVBOX_DIR/tenants/$DEVBOX_TENANT/$DEVBOX_ENV.secrets.yaml)"
@@ -993,6 +1027,7 @@ cmd_status() {
 }
 
 cmd_down() {
+  mcp_stop
   if k3d cluster list "$DEVBOX_CLUSTER" >/dev/null 2>&1; then
     docker network disconnect "k3d-$DEVBOX_CLUSTER" "$DEVBOX_PG_CONTAINER" >/dev/null 2>&1 || true
     k3d cluster delete "$DEVBOX_CLUSTER"
@@ -1005,6 +1040,7 @@ cmd_nuke() {
   printf 'Delete the devbox cluster, its PostgreSQL data and %s (CA, secrets)? [y/N] ' "$DEVBOX_DIR"
   local a; read -r a
   [ "$a" = "y" ] || [ "$a" = "Y" ] || die "aborted"
+  mcp_stop
   k3d cluster delete "$DEVBOX_CLUSTER" >/dev/null 2>&1 || true
   docker rm -f "$DEVBOX_PG_CONTAINER" >/dev/null 2>&1 || true
   docker volume rm "$DEVBOX_PG_VOLUME" >/dev/null 2>&1 || true

@@ -30,6 +30,15 @@ on your machine and is throwaway.
   ollama.com whenever its pod starts.
 - **minimal** (`init --profile minimal`): the same as standard without Matrix, Docs and S3.
 
+### Local MCP server with Open WebUI
+
+If `.devbox/mcp/ctl.sh` and `.devbox/mcp/connection.json` exist, `scripts/devbox
+up` (and `scripts/devbox deploy llm-webui`) starts that host-local MCP server
+whenever the LLM WebUI is enabled. Its connection definitions are passed to
+`deploy-llm-webui.sh`, which registers them in Open WebUI alongside the tenant
+`docs-mcp` connector and adds them to the default model's `toolIds`. `down`
+and `nuke` stop the server.
+
 ## Requirements
 
 - **Linux.** Tested on Ubuntu 24.04, amd64 and arm64. `*.localhost` names
