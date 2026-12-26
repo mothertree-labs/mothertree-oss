@@ -2,13 +2,14 @@
 #
 # Runs once per bucket lifetime (gated in deploy-llm.sh): the initContainer
 # pulls the model into a shared emptyDir, then the main container syncs it up
-# to s3://bucket/prefix/. Non-blocking — deploy_infra never waits on the pull.
+# to s3://bucket/<prefix>/<model>/ (one prefix per model, so restore never
+# mixes models). Non-blocking — deploy_infra never waits on the pull.
 # Finished Jobs self-delete 10 min after completion (ttlSecondsAfterFinished),
 # so a failed seed (e.g. transient ollama.com outage) does not linger and make
 # every future deploy skip re-seeding. To re-seed a wiped bucket immediately,
 # delete this Job (if still present) and re-run deploy-llm.sh.
 #
-# Templated via envsubst (LLM_MODEL, LLM_S3_BUCKET, LLM_S3_PREFIX).
+# Templated via envsubst (LLM_MODEL, LLM_S3_BUCKET, LLM_S3_MODEL_PREFIX).
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -69,7 +70,7 @@ spec:
             - /bin/sh
             - -c
             - |
-              aws s3 sync --no-progress /root/.ollama s3://${LLM_S3_BUCKET}/${LLM_S3_PREFIX}
+              aws s3 sync --no-progress /root/.ollama s3://${LLM_S3_BUCKET}/${LLM_S3_MODEL_PREFIX}
           envFrom:
             - secretRef:
                 name: ollama-s3

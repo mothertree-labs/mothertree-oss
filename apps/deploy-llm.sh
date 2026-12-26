@@ -68,7 +68,7 @@ fi
 
 print_status "Deploying Ollama inference engine to env=${MT_ENV}, model=${LLM_MODEL}"
 if [ "$_mt_s3_cache" = "true" ]; then
-  print_status "  S3 model cache: s3://${LLM_S3_BUCKET}/${LLM_S3_PREFIX} (${LLM_S3_REGION})"
+  print_status "  S3 model cache: s3://${LLM_S3_BUCKET}/${LLM_S3_PREFIX} (${LLM_S3_REGION}, per-model prefix)"
 else
   print_status "  edge local: no S3 model cache — Ollama pulls ${LLM_MODEL} from ollama.com when it starts"
 fi
@@ -109,13 +109,20 @@ LLM_MODEL_CANONICAL="${LLM_MODEL%:*}:${_mt_model_tag}"
   print_error "Invalid llm.model '${LLM_MODEL}' — expected [name[:tag]] with [A-Za-z0-9._/-] only"
   exit 1
 }
+# The S3 cache is partitioned per model (`<prefix>/<name>/<tag>/`), so the
+# restore initContainer and seed Job only ever touch the configured model's
+# files. Changing llm.model cannot restore stale weights from other models
+# that happen to share the bucket. Names with a namespace
+# (`ns/model:tag`) become nested directories.
+LLM_MODEL_DIR=$(printf '%s' "${LLM_MODEL_CANONICAL}" | tr ':' '/')
+LLM_S3_MODEL_PREFIX="${LLM_S3_PREFIX}/${LLM_MODEL_DIR}"
 
 print_status "Deploying Ollama..."
-export LLM_S3_BUCKET LLM_S3_PREFIX LLM_MODEL LLM_MODEL_CANONICAL
+export LLM_S3_BUCKET LLM_S3_PREFIX LLM_MODEL LLM_MODEL_CANONICAL LLM_S3_MODEL_PREFIX
 # Whitelist the substituted variables: bare envsubst would substitute ANY
 # exported var a template references (and blank unknowns) — this makes the
 # contract explicit and keeps unrelated env values out of rendered manifests.
-_MT_ENVSUBST_VARS='${LLM_MODEL} ${LLM_MODEL_CANONICAL} ${LLM_S3_BUCKET} ${LLM_S3_PREFIX}'
+_MT_ENVSUBST_VARS='${LLM_MODEL} ${LLM_MODEL_CANONICAL} ${LLM_S3_BUCKET} ${LLM_S3_PREFIX} ${LLM_S3_MODEL_PREFIX}'
 _mt_ollama_manifest=$(mktemp) || exit 1
 envsubst "${_MT_ENVSUBST_VARS}" < "${MANIFESTS_DIR}/ollama.yaml.tpl" > "${_mt_ollama_manifest}"
 if [ "$_mt_s3_cache" != "true" ]; then
@@ -151,7 +158,7 @@ print_status "Checking whether the model is already in the S3 model cache..."
 # No local aws CLI dependency.
 # The seed Job uploads whatever ollama itself wrote (bare names land under
 # .../<name>/latest), so the probe path uses the canonical tag computed above.
-_mt_model_manifest="s3://${LLM_S3_BUCKET}/${LLM_S3_PREFIX}/models/manifests/registry.ollama.ai/library/${LLM_MODEL%:*}/${_mt_model_tag}"
+_mt_model_manifest="s3://${LLM_S3_BUCKET}/${LLM_S3_MODEL_PREFIX}/models/manifests/registry.ollama.ai/library/${LLM_MODEL%:*}/${_mt_model_tag}"
 _mt_seed_skip=""
 if kubectl get job ollama-model-seed -n infra-llm >/dev/null 2>&1; then
   # Existence alone is not success: a Job that exhausted backoffLimit would
