@@ -13,7 +13,7 @@ const config = fs.existsSync(configPath)
 
 // The tenant's default model (llm.model). `scripts/devbox e2e` exports it
 // (the everything profile can pick another); elsewhere it is the repo default.
-const expectedModel = process.env.E2E_LLM_MODEL || 'llama3.2:1b';
+const expectedModel = process.env.E2E_LLM_MODEL || 'qwen3.5:2b-q4_K_M';
 
 async function checkLLMAvailable(page: any): Promise<boolean> {
   if (config.llmEnabled === false || featureDisabled('llm')) return false;

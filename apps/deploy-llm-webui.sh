@@ -329,9 +329,9 @@ print_status "Applying Open WebUI manifests..."
 # Resolve infra config path to read LLM_MODEL
 _mt_resolve_infra_config "$MT_ENV" 2>/dev/null || true
 if [ -n "$MT_INFRA_CONFIG" ] && [ -f "$MT_INFRA_CONFIG" ]; then
-  LLM_MODEL=$(yq '.llm.model // "llama3.2:1b"' "$MT_INFRA_CONFIG")
+  LLM_MODEL=$(yq '.llm.model // "qwen3.5:2b-q4_K_M"' "$MT_INFRA_CONFIG")
 else
-  LLM_MODEL="llama3.2:1b"
+  LLM_MODEL="qwen3.5:2b-q4_K_M"
 fi
 export LLM_MODEL
 

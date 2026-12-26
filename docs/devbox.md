@@ -24,7 +24,7 @@ on your machine and is throwaway.
 - **everything** (`init --profile everything [--llm-model M]`): full plus
   **Office** (Collabora, opened from Files) and the **LLM chat** (Open WebUI
   with an Ollama backend and SearXNG web search). The model defaults to
-  `llama3.2:1b`; pick a smaller one such as `qwen2.5:0.5b` with `--llm-model`
+  `qwen3.5:2b-q4_K_M`; pick a smaller one such as `qwen2.5:0.5b` with `--llm-model`
   (any Ollama model name; remembered in `.devbox/llm-model`). Unlike the real
   environments there is no S3 model cache: Ollama pulls the model from
   ollama.com whenever its pod starts.

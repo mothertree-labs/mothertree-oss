@@ -424,7 +424,7 @@ EVI="${EV%/tenants/devbox/devbox.config.yaml}/infra/devbox.config.yaml"
 check "everything profile: Office and LLM on" test "$(yq '.features.office_enabled, .features.llm_enabled' "$EV" | tr '\n' ' ')" = "true true "
 check "everything profile: still has calendar and magic link" test "$(yq '.features.calendar_enabled, .features.login_methods.magic_link' "$EV" | tr '\n' ' ')" = "true true "
 check "everything profile: infra config turns the LLM on with the default model" \
-  test "$(yq '.llm.enabled, .llm.model' "$EVI" | tr '\n' ' ')" = "true llama3.2:1b "
+  test "$(yq '.llm.enabled, .llm.model' "$EVI" | tr '\n' ' ')" = "true qwen3.5:2b-q4_K_M "
 check "full profile: no LLM in the infra config" test "$(yq '.llm // "none"' "${FULL%/tenants/devbox/devbox.config.yaml}/infra/devbox.config.yaml")" = none
 check "everything profile: e2e skips nothing it deploys" \
   test "$(disabled_of everything)" = "smtp,turn,google_import,google_sso,external_mail"
