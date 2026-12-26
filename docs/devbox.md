@@ -30,6 +30,41 @@ on your machine and is throwaway.
   ollama.com whenever its pod starts.
 - **minimal** (`init --profile minimal`): the same as standard without Matrix, Docs and S3.
 
+### Using a model server on the host (manual workaround)
+
+The LLM chat normally runs Ollama inside the cluster. To use a local
+OpenAI-compatible server on the host instead (LM Studio, vLLM, ...), without
+code changes:
+
+1. Run the server on loopback (e.g. `127.0.0.1:1234`) and note the model name
+   it serves.
+2. Add only the model name to `.devbox/infra/devbox.config.yaml` (leave
+   `llm.enabled` unset so devbox does not deploy local Ollama/SearXNG):
+
+   ```yaml
+   llm:
+     model: qwen/qwen3.5-9b
+   ```
+
+   and enable the WebUI in `.devbox/tenants/devbox/devbox.config.yaml`
+   (`features.llm_enabled: true`).
+3. Pods cannot reach the host's loopback. Relay the port on the k3d bridge
+   gateway (`172.29.0.1`); this is not persistent across reboots:
+
+   ```bash
+   socat TCP-LISTEN:1234,bind=172.29.0.1,reuseaddr,fork TCP:127.0.0.1:1234 &
+   ```
+
+4. Deploy: `scripts/devbox up` (or `scripts/devbox deploy llm-webui`).
+5. In Open WebUI's admin settings (**Admin Panel → Settings → Connections**),
+   enable the OpenAI API with base URL `http://172.29.0.1:1234/v1` and an API
+   key (any value if the server ignores it), then disable the Ollama API.
+   The connection is stored in `webui.db` on the PVC and survives redeploys.
+   (Env vars such as `ENABLE_OPENAI_API`, `OPENAI_API_BASE_URLS` and
+   `OPENAI_API_KEYS` only seed a fresh database; stored config rows win.)
+   Web search has no SearXNG in this setup, so the devbox web-search gate
+   reports warnings (advisory on devbox).
+
 ### Local MCP server with Open WebUI
 
 If `.devbox/mcp/ctl.sh` and `.devbox/mcp/connection.json` exist, `scripts/devbox

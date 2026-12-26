@@ -52,18 +52,19 @@ spec:
               value: "true"
             - name: DEFAULT_MODELS
               value: "${LLM_MODEL}"
-            # Open WebUI 0.11 defaults to native function calling, which
-            # routes web search through the injected search_web tool. The
-            # pinned single model (llama3.2:1b) cannot reliably emit native
-            # tool calls when the full builtin tool suite (23 specs) is
-            # injected — in testing it degraded to legacy <|python_tag|>
-            # output and search silently never ran. Legacy FC instead forces
-            # the deterministic SearXNG RAG path below. This env seeds the
+            # Native function calling lets the model chain MCP tools (e.g.
+            # search_documents then read_document with the returned id).
+            # Legacy FC is one-shot: Open WebUI makes a single separate
+            # tool-selection call, so the main model never sees the tool
+            # schemas and cannot use a tool result to invoke the next one.
+            # (Legacy was forced earlier for the pinned llama3.2:1b model,
+            # which could not emit native tool calls; see
+            # docs/plans/llm/web-search.md.) This env seeds the
             # PersistentConfig value; deploy-llm-webui.sh also upserts it into
             # webui.db so the setting survives on PVC-backed prod databases
-            # (where a pre-existing "{}" row would otherwise shadow the env).
+            # (where a pre-existing row would otherwise shadow the env).
             - name: DEFAULT_MODEL_PARAMS
-              value: '{"function_calling": "legacy"}'
+              value: '{"function_calling": "native"}'
             # Stop models that loop on repeated tool calls; Open WebUI defaults
             # to 1024 iterations, which lets a small model spin indefinitely.
             - name: CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS
@@ -97,9 +98,9 @@ spec:
             # BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL is a narrow workaround
             # for the legacy-FC web-search collection RAG gap (page texts are
             # fed straight into the chat context instead of via the vector
-            # store); it does not affect file/knowledge-base RAG. Requires
-            # function_calling=legacy (see DEFAULT_MODEL_PARAMS above) — under
-            # native FC the forced-RAG handler is skipped. See
+            # store); it does not affect file/knowledge-base RAG. Under native
+            # FC the forced-RAG handler is skipped and web search goes through
+            # the injected search_web tool (requires builtin_tools). See
             # docs/plans/llm/web-search.md.
             - name: ENABLE_WEB_SEARCH
               value: "true"
