@@ -118,7 +118,9 @@ data:
   # Open WebUI/Keycloak access token unchanged to /external_api/v1.0. Docs
   # introspects it as docs-app (the open-webui client carries an audience mapper
   # adding docs-app to its access tokens) and applies normal document ACLs.
-  OIDC_RESOURCE_SERVER_ENABLED: "True"
+  # Rendered by deploy-docs.sh: enabled only when features.llm_enabled is true
+  # (the docs-mcp connector is the only client).
+  OIDC_RESOURCE_SERVER_ENABLED: "${DOCS_OIDC_RESOURCE_SERVER_ENABLED}"
   OIDC_OP_URL: "https://${AUTH_HOST}/realms/${TENANT_KEYCLOAK_REALM}"
   OIDC_OP_INTROSPECTION_ENDPOINT: "${KEYCLOAK_INTERNAL_URL}/realms/${TENANT_KEYCLOAK_REALM}/protocol/openid-connect/token/introspect"
   OIDC_RS_CLIENT_ID: "docs-app"
@@ -126,7 +128,7 @@ data:
   OIDC_RS_ALLOWED_AUDIENCES: "open-webui"
   # Actions exposed through /external_api/v1.0 for the MCP tools (Python
   # literal, not JSON: settings' DictValue parses with ast.literal_eval).
-  EXTERNAL_API: '{"documents":{"enabled":True,"actions":["list","retrieve","children","search","formatted_content"]},"users":{"enabled":True,"actions":["get_me"]}}'
+  EXTERNAL_API: '${DOCS_EXTERNAL_API}'
 
   # Account portal URL (for guest invitation email links) — the /guest-landing
   # route lives on the account portal, NOT the admin portal

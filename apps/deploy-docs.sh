@@ -206,6 +206,17 @@ mt_apply kubectl apply -f <(sed "s/namespace: docs/namespace: $NS_DOCS/g" "$REPO
 kubectl -n "$NS_DOCS" delete configmap save-status-scripts --ignore-not-found
 mt_apply kubectl apply -f <(envsubst < "$REPO_ROOT/docs/env-d-yprovider-configmap.yaml.tpl" | sed "s/namespace: docs/namespace: $NS_DOCS/g")
 : "${S3_ENDPOINT:?S3_ENDPOINT not set by config.sh}" "${S3_ADDRESSING_STYLE:?S3_ADDRESSING_STYLE not set by config.sh}" "${S3_USE_SSL:?S3_USE_SSL not set by config.sh}"
+# Docs' OIDC resource server and /external_api allowlist exist solely for the
+# docs-mcp service, which is deployed only for tenants with the LLM (Open WebUI)
+# connector enabled (Step 13b). Keep the resource server off everywhere else.
+if [ "${LLM_ENABLED:-false}" = "true" ]; then
+  DOCS_OIDC_RESOURCE_SERVER_ENABLED="True"
+  DOCS_EXTERNAL_API='{"documents":{"enabled":True,"actions":["list","retrieve","children","search","formatted_content"]},"users":{"enabled":True,"actions":["get_me"]}}'
+else
+  DOCS_OIDC_RESOURCE_SERVER_ENABLED="False"
+  DOCS_EXTERNAL_API='{}'
+fi
+export DOCS_OIDC_RESOURCE_SERVER_ENABLED DOCS_EXTERNAL_API
 mt_apply kubectl apply -f <(envsubst < "$REPO_ROOT/docs/docs-config.yaml.tpl" | sed "s/namespace: docs/namespace: $NS_DOCS/g")
 
 # Python customizations ConfigMap: mt_settings.py (settings subclass selected by
@@ -590,17 +601,24 @@ fi
 # Step 13b: Deploy the docs-mcp service (minimal MCP tools for search/read)
 # Runs in the docs namespace and forwards the caller's bearer token to the
 # backend's /external_api (OIDC resource server, enabled in docs-config).
-source "${REPO_ROOT}/scripts/lib/image-tags.sh"
-_mt_load_image_tags
-export DOCS_MCP_IMAGE
-print_status "Deploying docs-mcp service to namespace $NS_DOCS..."
-mt_apply kubectl apply -f <(envsubst '${NS_DOCS} ${DOCS_MCP_IMAGE} ${DOCS_HOST}' \
-  < "$REPO_ROOT/apps/manifests/docs/docs-mcp.yaml.tpl")
-if ! kubectl -n "$NS_DOCS" rollout status deployment/docs-mcp --timeout=120s; then
-  print_error "docs-mcp rollout did not complete"
-  exit 1
+# Only tenants with the LLM (Open WebUI) connector enabled have a client for it;
+# for every other tenant this pod would sit idle and its image pull would gate
+# the whole Docs deploy.
+if [ "${LLM_ENABLED:-false}" = "true" ]; then
+  source "${REPO_ROOT}/scripts/lib/image-tags.sh"
+  _mt_load_image_tags
+  export DOCS_MCP_IMAGE
+  print_status "Deploying docs-mcp service to namespace $NS_DOCS..."
+  mt_apply kubectl apply -f <(envsubst '${NS_DOCS} ${DOCS_MCP_IMAGE} ${DOCS_HOST}' \
+    < "$REPO_ROOT/apps/manifests/docs/docs-mcp.yaml.tpl")
+  if ! kubectl -n "$NS_DOCS" rollout status deployment/docs-mcp --timeout=120s; then
+    print_error "docs-mcp rollout did not complete"
+    exit 1
+  fi
+  print_success "docs-mcp deployed"
+else
+  print_status "Skipping docs-mcp deployment (LLM_ENABLED is not true)"
 fi
-print_success "docs-mcp deployed"
 
 # Step 14: Verify deployment
 print_status "Verifying Docs deployment..."
