@@ -33,9 +33,18 @@ _mt_load_image_tags() {
     source "${repo_root}/scripts/lib/paths.sh"
     _mt_resolve_project_conf
     [[ -n "$MT_PROJECT_CONF" ]] && source "$MT_PROJECT_CONF"
+  elif [ -z "${CONTAINER_REGISTRY:-}" ] && [ -n "${MT_PROJECT_CONF:-}" ]; then
+    # A parent shell (create_env) may export only the project.conf path without
+    # the registry value it read, so load it when the registry is still missing.
+    source "$MT_PROJECT_CONF"
   fi
 
-  local registry="${CONTAINER_REGISTRY:-ghcr.io/YOUR_ORG}"
+  local registry="${CONTAINER_REGISTRY:-}"
+  if [ -z "$registry" ] || [[ "$registry" == *YOUR_ORG* ]]; then
+    echo "[ERROR] CONTAINER_REGISTRY is unset or still the placeholder (resolved registry: '${registry}'): refusing to build invalid image refs." >&2
+    echo "[ERROR] Set CONTAINER_REGISTRY or provide config/platform/project.conf." >&2
+    return 1
+  fi
 
   # Source image version files (env vars already set take precedence)
   # Priority: apps/image-versions.env first, then config/platform/image-tags.env as fallback
