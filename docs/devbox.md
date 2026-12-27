@@ -39,7 +39,8 @@ code changes:
 1. Run the server on loopback (e.g. `127.0.0.1:1234`) and note the model name
    it serves.
 2. Add only the model name to `.devbox/infra/devbox.config.yaml` (leave
-   `llm.enabled` unset so devbox does not deploy local Ollama/SearXNG):
+   `llm.enabled` unset so devbox does not deploy local Ollama; SearXNG is still
+   deployed for web search when the WebUI is enabled):
 
    ```yaml
    llm:
@@ -62,8 +63,9 @@ code changes:
    The connection is stored in `webui.db` on the PVC and survives redeploys.
    (Env vars such as `ENABLE_OPENAI_API`, `OPENAI_API_BASE_URLS` and
    `OPENAI_API_KEYS` only seed a fresh database; stored config rows win.)
-   Web search has no SearXNG in this setup, so the devbox web-search gate
-   reports warnings (advisory on devbox).
+   Web search works with the in-cluster SearXNG; Open WebUI injects its builtin
+   `search_web`/`fetch_url` tools under native function calling, so the model
+   must support tool calls. The web-search gate exercises that path.
 
 ### Local MCP server with Open WebUI
 

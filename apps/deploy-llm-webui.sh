@@ -410,15 +410,29 @@ if [ -n "${MT_LLM_TOOL_SERVER_CONNECTIONS_FILE:-}" ]; then
   _mcp_connections=$(jq -cn --argjson a "$_mcp_connections" --argjson b "$_extra_mcp_connections" '$a + $b')
 fi
 DOCS_MCP_TOOL_SERVER_CONNECTIONS="$_mcp_connections"
+# Enable builtin tools ONLY for web search. With native function calling,
+# capabilities.builtin_tools turns on the whole builtin suite (~29 tool
+# definitions), which overflows an 8k-context model (LM Studio's
+# TruncateMiddle drops the conversation, so tool results never reach the
+# model and it loops on repeated tool calls). builtinTools narrows injection
+# to the web_search category (search_web + fetch_url); Open WebUI's
+# utils/tools.py checks both capability and category.
+_web_search_builtin_tools='{
+  "web_search": true,
+  "automations": false, "calendar": false, "channels": false, "chats": false,
+  "code_interpreter": false, "files": false, "image_generation": false,
+  "knowledge": false, "memory": false, "models": false, "notes": false,
+  "notifications": false, "skills": false, "subagents": false, "tasks": false,
+  "time": false, "todos": false, "tools": false, "user_input": false,
+  "users": false, "video_generation": false, "visualizations": false
+}'
 if [ "$(jq 'length' <<<"$_mcp_connections")" -gt 0 ]; then
-  # Disable Open WebUI's built-in tools by default: with native function
-  # calling it injects ~29 extra tool definitions, which overflows an 8k
-  # context model (LM Studio TruncateMiddle drops the conversation, so tool
-  # results never reach the model and it loops on repeated tool calls).
   DOCS_MCP_DEFAULT_MODEL_METADATA=$(jq -cn --argjson conns "$_mcp_connections" \
-    '{toolIds: [$conns[] | "server:mcp:\(.info.id)"], capabilities: {builtin_tools: false}}')
+    --argjson bt "$_web_search_builtin_tools" \
+    '{toolIds: [$conns[] | "server:mcp:\(.info.id)"], capabilities: {builtin_tools: true}, builtinTools: $bt}')
 else
-  DOCS_MCP_DEFAULT_MODEL_METADATA='{}'
+  DOCS_MCP_DEFAULT_MODEL_METADATA=$(jq -cn --argjson bt "$_web_search_builtin_tools" \
+    '{capabilities: {builtin_tools: true}, builtinTools: $bt}')
 fi
 export DOCS_MCP_TOOL_SERVER_CONNECTIONS DOCS_MCP_DEFAULT_MODEL_METADATA
 
@@ -615,6 +629,19 @@ if caps:
 else:
     meta.pop("capabilities", None)
 
+desired_builtin_tools = desired_meta.get("builtinTools")
+if isinstance(desired_builtin_tools, dict):
+    bt = meta.get("builtinTools")
+    if not isinstance(bt, dict):
+        bt = {}
+    bt = dict(bt)
+    for key, value in desired_builtin_tools.items():
+        bt[key] = value
+    if bt:
+        meta["builtinTools"] = bt
+    else:
+        meta.pop("builtinTools", None)
+
 if meta != before:
     db.execute(
         "INSERT OR REPLACE INTO config (key, value, updated_at) VALUES (?, ?, ?)",
@@ -627,6 +654,60 @@ else:
 PYEOF
 else
     print_warning "open-webui Deployment not found in $NS_LLM — skipped MCP connector upsert"
+fi
+
+# ---------------------------------------------------------------------------
+# 10c. Ensure web-search settings in the Open WebUI config DB
+#
+# ENABLE_WEB_SEARCH / WEB_SEARCH_ENGINE / SEARXNG_QUERY_URL in the template
+# only seed a FRESH webui.db; on PVC-backed databases stored rows shadow the
+# env (e.g. web.search.enable=false persisted while web search was off). Also
+# delete the bogus `web_search.enable` underscore key an earlier deploy wrote
+# (Open WebUI reads `web.search.enable`).
+# ---------------------------------------------------------------------------
+print_status "Ensuring web-search settings in Open WebUI..."
+if kubectl get deployment open-webui -n "$NS_LLM" >/dev/null 2>&1; then
+    kubectl exec -i -n "$NS_LLM" deploy/open-webui -- python3 - <<'PYEOF'
+import json, os, sqlite3, time
+
+def env_bool(name, default):
+    value = os.environ.get(name)
+    if value is None or value == "":
+        return default
+    return value.lower() == "true"
+
+desired = {
+    "web.search.enable": env_bool("ENABLE_WEB_SEARCH", True),
+    "web.search.engine": os.environ.get("WEB_SEARCH_ENGINE") or "searxng",
+    "web.search.searxng_query_url": os.environ.get("SEARXNG_QUERY_URL") or "http://searxng.infra-llm.svc.cluster.local:8080/search",
+    "web.search.bypass_embedding_and_retrieval": env_bool("BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL", False),
+}
+
+db = sqlite3.connect("/app/backend/data/webui.db")
+changed = []
+for key, value in desired.items():
+    row = db.execute("SELECT value FROM config WHERE key = ?", (key,)).fetchone()
+    try:
+        current = json.loads(row[0]) if row and row[0] is not None else None
+    except (TypeError, ValueError):
+        current = row[0] if row else None
+    if current != value:
+        db.execute(
+            "INSERT OR REPLACE INTO config (key, value, updated_at) VALUES (?, ?, ?)",
+            (key, json.dumps(value), int(time.time() * 1000)),
+        )
+        changed.append(key)
+if db.execute("SELECT 1 FROM config WHERE key = 'web_search.enable'").fetchone():
+    db.execute("DELETE FROM config WHERE key = 'web_search.enable'")
+    changed.append("web_search.enable (deleted)")
+if changed:
+    db.commit()
+    print("web-search config updated:", ", ".join(changed))
+else:
+    print("web-search config already current — no change")
+PYEOF
+else
+    print_warning "open-webui Deployment not found in $NS_LLM — skipped web-search config upsert"
 fi
 
 # ---------------------------------------------------------------------------

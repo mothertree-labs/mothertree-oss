@@ -1138,8 +1138,37 @@ fi
 # =============================================================================
 # Deploy Ollama inference engine (shared LLM backend)
 # =============================================================================
-if mt_is_local_edge && [ "$(yq '.llm.enabled // false' "$MT_INFRA_CONFIG")" != "true" ]; then
-  print_status "edge local: the shared LLM is off (llm.enabled; the devbox everything profile turns it on), skipping"
+_mt_infra_llm_external_url=$(yq '.llm.external_url // ""' "$MT_INFRA_CONFIG")
+if [ -n "$_mt_infra_llm_external_url" ]; then
+  print_status "the shared LLM uses an external OpenAI-compatible API (llm.external_url), skipping local Ollama"
+  # SearXNG is independent of the inference backend — Open WebUI still needs it
+  # for web search, so deploy it even though Ollama is skipped.
+  if [ -x "$REPO_ROOT/apps/deploy-searxng.sh" ]; then
+    print_status "Deploying SearXNG metasearch engine..."
+    "$REPO_ROOT/apps/deploy-searxng.sh" -e "$MT_ENV" --nesting-level=$((MT_NESTING_LEVEL+1)) 2>&1 | sed 's/^/  /' || \
+      print_warning "SearXNG deploy incomplete — web search may be unavailable"
+  else
+    print_warning "deploy-searxng.sh not found, skipping SearXNG deployment"
+  fi
+elif mt_is_local_edge && [ "$(yq '.llm.enabled // false' "$MT_INFRA_CONFIG")" != "true" ]; then
+  # Ollama is off (devbox without the everything profile), but SearXNG is still
+  # needed for web search whenever a tenant enables the LLM WebUI — including
+  # the host-model (external OpenAI-compatible API) devbox setup.
+  _mt_llm_webui_enabled=false
+  for _llm_cfg in "${MT_TENANTS_DIR:-}"/*/"$MT_ENV".config.yaml; do
+    [ -f "$_llm_cfg" ] || continue
+    if [ "$(yq '.features.llm_enabled // false' "$_llm_cfg")" = "true" ]; then
+      _mt_llm_webui_enabled=true
+      break
+    fi
+  done
+  if [ "$_mt_llm_webui_enabled" = "true" ] && [ -x "$REPO_ROOT/apps/deploy-searxng.sh" ]; then
+    print_status "edge local: shared Ollama is off, but Open WebUI is enabled — deploying SearXNG for web search"
+    "$REPO_ROOT/apps/deploy-searxng.sh" -e "$MT_ENV" --nesting-level=$((MT_NESTING_LEVEL+1)) 2>&1 | sed 's/^/  /' || \
+      print_warning "SearXNG deploy incomplete — web search may be unavailable"
+  else
+    print_status "edge local: the shared LLM is off (llm.enabled; the devbox everything profile turns it on), skipping"
+  fi
 elif [ -x "$REPO_ROOT/apps/deploy-llm.sh" ]; then
   print_status "Deploying Ollama inference engine..."
   "$REPO_ROOT/apps/deploy-llm.sh" -e "$MT_ENV" --nesting-level=$((MT_NESTING_LEVEL+1)) 2>&1 | sed 's/^/  /' || \
