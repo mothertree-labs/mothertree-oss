@@ -136,7 +136,7 @@ async def search_documents(
     """Search Mother Tree Docs for documents visible to the signed-in user.
 
     The query matches document titles (Docs falls back to title search when no
-    full-text indexer is configured). Use return ids with read_document to read
+    full-text indexer is configured). Use the returned ids with read_document to read
     the body. `parent_id`, when given, restricts the search to that document's
     subtree.
 
