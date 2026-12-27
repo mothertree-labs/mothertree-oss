@@ -412,11 +412,10 @@ fi
 DOCS_MCP_TOOL_SERVER_CONNECTIONS="$_mcp_connections"
 # Enable builtin tools ONLY for web search. With native function calling,
 # capabilities.builtin_tools turns on the whole builtin suite (~29 tool
-# definitions), which overflows an 8k-context model (LM Studio's
-# TruncateMiddle drops the conversation, so tool results never reach the
-# model and it loops on repeated tool calls). builtinTools narrows injection
-# to the web_search category (search_web + fetch_url); Open WebUI's
-# utils/tools.py checks both capability and category.
+# definitions), which overflows a small context window; tool results then get
+# truncated and never reach the model, so it loops on repeated tool calls.
+# builtinTools narrows injection to the web_search category (search_web +
+# fetch_url); Open WebUI's utils/tools.py checks both capability and category.
 _web_search_builtin_tools='{
   "web_search": true,
   "automations": false, "calendar": false, "channels": false, "chats": false,
