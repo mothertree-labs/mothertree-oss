@@ -4,3 +4,7 @@
   bogus `web_search.enable` key), and only the `search_web`/`fetch_url` builtin
   tools are enabled. The web-search gate handles Open WebUI 0.14 auth and
   streaming runs and external OpenAI-compatible backends.
+- **Open WebUI reloads `webui.db` config changes deterministically.** Deploy
+  upserts for function calling, MCP connectors/default metadata and web-search
+  settings now restart the pod only when a row actually changed, instead of
+  writing behind the running process.

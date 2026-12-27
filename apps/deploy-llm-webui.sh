@@ -491,6 +491,24 @@ kubectl run -n "$NS_LLM" --rm -i --restart=Never llm-oidc-check \
 # Restart if changes were detected
 mt_restart_if_changed deployment/open-webui -n "$NS_LLM"
 
+# Config rows below are written straight into webui.db while the pod is
+# running; Open WebUI caches them, so a write needs a restart to take effect.
+# The remote scripts exit 0 (no change) or 10 (row changed); anything else is a
+# real failure and aborts the deploy.
+_webui_db_changed=false
+_webui_db_upsert() {
+    local rc=0
+    kubectl exec -i -n "$NS_LLM" deploy/open-webui -- python3 - || rc=$?
+    case "$rc" in
+        0) ;;
+        10) _webui_db_changed=true ;;
+        *)
+            print_error "Open WebUI config DB update failed (exit $rc)"
+            return "$rc"
+            ;;
+    esac
+}
+
 # ---------------------------------------------------------------------------
 # 10. Ensure native function calling (multi-step MCP tools)
 #
@@ -506,12 +524,13 @@ mt_restart_if_changed deployment/open-webui -n "$NS_LLM"
 # ---------------------------------------------------------------------------
 print_status "Ensuring native function calling in Open WebUI..."
 if kubectl get deployment open-webui -n "$NS_LLM" >/dev/null 2>&1; then
-    kubectl exec -i -n "$NS_LLM" deploy/open-webui -- sh -c 'python3 -' <<'PYEOF'
-import sqlite3, time, json
+    _webui_db_upsert <<'PYEOF'
+import sqlite3, sys, time, json
 db = sqlite3.connect("/app/backend/data/webui.db")
 cur = db.execute("SELECT value FROM config WHERE key = 'models.default_params'")
 row = cur.fetchone()
 current = json.loads(row[0]) if row and row[0] else {}
+changed = False
 if current.get("function_calling") != "native":
     current["function_calling"] = "native"
     db.execute(
@@ -519,9 +538,12 @@ if current.get("function_calling") != "native":
         ("models.default_params", json.dumps(current), int(time.time() * 1000)),
     )
     db.commit()
+    changed = True
     print("models.default_params upserted:", json.dumps(current))
 else:
     print("models.default_params already native — no change")
+if changed:
+    sys.exit(10)
 PYEOF
     print_success "Native function calling enabled (models.default_params.function_calling=native)"
 else
@@ -538,8 +560,8 @@ fi
 # ---------------------------------------------------------------------------
 print_status "Ensuring MCP connectors are registered in Open WebUI..."
 if kubectl get deployment open-webui -n "$NS_LLM" >/dev/null 2>&1; then
-    kubectl exec -i -n "$NS_LLM" deploy/open-webui -- python3 - <<'PYEOF'
-import json, os, sqlite3, time
+    _webui_db_upsert <<'PYEOF'
+import json, os, sqlite3, sys, time
 desired = json.loads(os.environ.get("TOOL_SERVER_CONNECTIONS", "[]") or "[]")
 def connection_id(conn):
     return (conn.get("info") or {}).get("id")
@@ -550,6 +572,7 @@ for conn in desired:
         desired_by_id[cid] = conn
 managed_ids = {"docs-mcp", *desired_by_id}
 db = sqlite3.connect("/app/backend/data/webui.db")
+changed = False
 row = db.execute("SELECT value FROM config WHERE key = 'tool_server.connections'").fetchone()
 try:
     current = json.loads(row[0]) if row and row[0] else []
@@ -576,6 +599,7 @@ if merged != current:
         ("tool_server.connections", json.dumps(merged), int(time.time() * 1000)),
     )
     db.commit()
+    changed = True
     print("tool_server.connections upserted with managed MCP connectors")
 else:
     print("tool_server.connections already current — no change")
@@ -648,9 +672,12 @@ if meta != before:
         ("models.default_metadata", json.dumps(meta), int(time.time() * 1000)),
     )
     db.commit()
+    changed = True
     print("models.default_metadata upserted with MCP defaults")
 else:
     print("models.default_metadata already current — no change")
+if changed:
+    sys.exit(10)
 PYEOF
 else
     print_warning "open-webui Deployment not found in $NS_LLM — skipped MCP connector upsert"
@@ -667,8 +694,8 @@ fi
 # ---------------------------------------------------------------------------
 print_status "Ensuring web-search settings in Open WebUI..."
 if kubectl get deployment open-webui -n "$NS_LLM" >/dev/null 2>&1; then
-    kubectl exec -i -n "$NS_LLM" deploy/open-webui -- python3 - <<'PYEOF'
-import json, os, sqlite3, time
+    _webui_db_upsert <<'PYEOF'
+import json, os, sqlite3, sys, time
 
 def env_bool(name, default):
     value = os.environ.get(name)
@@ -705,9 +732,20 @@ if changed:
     print("web-search config updated:", ", ".join(changed))
 else:
     print("web-search config already current — no change")
+if changed:
+    sys.exit(10)
 PYEOF
 else
     print_warning "open-webui Deployment not found in $NS_LLM — skipped web-search config upsert"
+fi
+
+# Open WebUI reads webui.db config at startup; restart once if any of §10,
+# §10b or §10c changed a row so the running pod picks it up deterministically.
+if [ "$_webui_db_changed" = "true" ]; then
+    print_status "Open WebUI config DB changed — restarting deployment/open-webui to load it"
+    kubectl rollout restart deployment/open-webui -n "$NS_LLM"
+else
+    print_status "Open WebUI config DB already current — no restart needed"
 fi
 
 # ---------------------------------------------------------------------------
