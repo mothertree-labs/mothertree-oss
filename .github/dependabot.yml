@@ -49,8 +49,8 @@ version: 2
 # One PR also means one branch to freeze: dependabot-version-bump.yml pushes a
 # commit onto the bot branch, and Dependabot stops rebasing a branch carrying
 # foreign commits (#671). That used to freeze 1 of 9 PRs; it now freezes the
-# only one. It fires on any apps/{admin-portal,account-portal,docker/roundcube}
-# change, so this is the common path, not an edge case. Remedy: @dependabot
+# only one. It fires on any apps/{admin-portal,account-portal,docker/roundcube,
+# docs-mcp} change, so this is the common path, not an edge case. Remedy: @dependabot
 # rebase.
 #
 # Trade-off, stated plainly: one PR means one bad bump blocks every other bump
@@ -102,6 +102,20 @@ updates:
       - dependency-name: "openid-client"
         versions: [">=6"]
 
+  # pip: docs-mcp's requirements.txt. Its Dockerfile stays with Renovate
+  # (see renovate.json5) so the base image is not bumped twice.
+  - package-ecosystem: "pip"
+    directories:
+      - "/apps/docs-mcp"
+    multi-ecosystem-group: "weekly-deps"
+    # REQUIRED alongside multi-ecosystem-group -- see the header note.
+    patterns: ["*"]
+    labels:
+      - "pip"
+    groups:
+      all-deps:
+        patterns: ["*"]
+
   # Terraform provider constraints: every ROOT config, and only roots.
   #
   # Terraform intersects a provider constraint across a root and every module
@@ -146,7 +160,9 @@ updates:
       all-providers:
         patterns: ["*"]
 
-  # Base images for the three Dockerfiles that feed dependabot-version-bump.yml.
+  # Base images for the three Dockerfiles Dependabot owns (all feed
+  # dependabot-version-bump.yml). apps/docs-mcp/Dockerfile is deliberately absent:
+  # Renovate owns it (see renovate.json5).
   - package-ecosystem: "docker"
     directories:
       - "/apps/admin-portal"

@@ -2,15 +2,17 @@
 //
 // Division of labour (avoid duplicate PRs):
 //   Dependabot (.github/dependabot.yml) owns: npm (portals, calendar-automation),
-//     terraform (the phase1 root -- Dependabot
-//     follows each root's ../modules sources itself), and the three Dockerfiles it
+//     pip (/apps/docs-mcp), terraform (the phase1 root -- Dependabot follows
+//     each root's ../modules sources itself), and the three Dockerfiles it
 //     already tracks (admin-portal, account-portal, docker/roundcube — these
 //     also feed .github/workflows/dependabot-version-bump.yml, which also
-//     bumps perf/VERSION for Renovate's k6 runner updates).
+//     bumps perf/VERSION for Renovate's k6 runner updates and docs-mcp/VERSION
+//     for the docs-mcp pip/Dockerfile updates).
 //   Renovate owns: container image tags embedded in Helm values, helmfile
 //     chart versions, raw K8s manifests (*.yaml / *.yaml.tpl / *.yaml.gotmpl),
-//     inline manifests in deploy-*.sh, Docs (root docs/), Ansible version pins,
-//     Keycloak extension jars, and GitHub Actions.
+//     inline manifests in deploy-*.sh, Docs (root docs/), the docs-mcp
+//     Dockerfile, Ansible version pins, Keycloak extension jars, and GitHub
+//     Actions.
 //
 // Why: CVE-2026-18963 (Keycloak) sat unnoticed because the tag lives in
 // apps/values/keycloak-codecentric.yaml, which no Dependabot ecosystem parses.
@@ -65,7 +67,8 @@
     "managerFilePatterns": ["/(^|/)helmfile\\.ya?ml(?:\\.gotmpl)?$/"],
   },
 
-  // Dockerfiles that Dependabot already owns stay with Dependabot.
+  // Dockerfiles that Dependabot already owns stay with Dependabot. Everything
+  // else, including apps/docs-mcp/Dockerfile, is Renovate's.
   "dockerfile": {
     "ignorePaths": [
       "apps/admin-portal/**",
