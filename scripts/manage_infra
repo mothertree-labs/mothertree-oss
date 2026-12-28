@@ -670,6 +670,7 @@ EOF
       if [ -n "${HEADSCALE_BASE_DOMAIN:-}" ]; then
         echo "headscale_base_domain: \"${HEADSCALE_BASE_DOMAIN}\"" >> "$TEMP_EXTRA_VARS"
       fi
+      echo "headscale_developer_access: ${HEADSCALE_DEVELOPER_ACCESS:-false}" >> "$TEMP_EXTRA_VARS"
       # Headscale log shipping — Vector to Loki via internal ingress
       if [ -n "${HEADSCALE_DOMAIN:-}" ]; then
         if [ -n "${HEADSCALE_LOKI_HOST:-}" ] || [ -n "${HEADSCALE_LOKI_INTERNAL_IP:-}" ]; then
