@@ -11,9 +11,20 @@ const config = fs.existsSync(configPath)
   ? JSON.parse(fs.readFileSync(configPath, 'utf-8'))
   : {};
 
-// The tenant's default model (llm.model). `scripts/devbox e2e` exports it
-// (the everything profile can pick another); elsewhere it is the repo default.
-const expectedModel = process.env.E2E_LLM_MODEL || 'llama3.2:1b';
+// The tenant's default model (llm.model). `scripts/devbox e2e` exports it.
+// CI's e2e steps have no private config to read it from, so there the test
+// asks Open WebUI for the default it was deployed with (DEFAULT_MODELS, set
+// from llm.model) and checks the UI selects it. A hardcoded fallback broke
+// every PR that changed llm.model.
+async function resolveExpectedModel(page: any): Promise<string> {
+  if (process.env.E2E_LLM_MODEL) return process.env.E2E_LLM_MODEL;
+  const res = await page.request.get(new URL('/api/config', urls.llm).toString());
+  expect(res.ok(), `GET /api/config returned ${res.status()}`).toBeTruthy();
+  const cfg = await res.json();
+  const model = String(cfg.default_models ?? '').split(',')[0].trim();
+  expect(model, 'Open WebUI has no default model (DEFAULT_MODELS is empty)').not.toBe('');
+  return model;
+}
 
 async function checkLLMAvailable(page: any): Promise<boolean> {
   if (config.llmEnabled === false || featureDisabled('llm')) return false;
@@ -82,6 +93,7 @@ test.describe('LLM', () => {
       await page.waitForTimeout(500);
     }
 
-    await expect(page.locator(`text=${expectedModel}`).first()).toBeVisible({ timeout: 10_000 });
+    const expectedModel = await resolveExpectedModel(page);
+    await expect(page.getByText(expectedModel).first()).toBeVisible({ timeout: 10_000 });
   });
 });
