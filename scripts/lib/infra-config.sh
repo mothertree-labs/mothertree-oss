@@ -196,6 +196,17 @@ _mt_infra_load_env_config() {
     HEADSCALE_LOKI_INTERNAL_IP=$(yq '.headscale.loki_internal_ip // ""' "$infra_config")
     export HEADSCALE_URL HEADSCALE_DOMAIN HEADSCALE_BASE_DOMAIN HEADSCALE_TAILSCALE_IP
     export HEADSCALE_LOKI_HOST HEADSCALE_LOKI_INTERNAL_IP
+    # Lets tag:developer nodes reach the cluster API and the whole internal
+    # ingress (dev-class envs only)
+    # (ansible/templates/headscale-acl-policy.json.j2). `tostring`, not `//`:
+    # `.x // false` would turn an explicit false into the default.
+    HEADSCALE_DEVELOPER_ACCESS=$(yq '.headscale.developer_access | tostring' "$infra_config")
+    case "$HEADSCALE_DEVELOPER_ACCESS" in
+      true|false) ;;
+      null) HEADSCALE_DEVELOPER_ACCESS=false ;;
+      *) echo "[ERROR] headscale.developer_access must be true or false, got '$HEADSCALE_DEVELOPER_ACCESS'" >&2; return 1 ;;
+    esac
+    export HEADSCALE_DEVELOPER_ACCESS
 
     # TURN server Tailscale IP (for Ansible inventory mesh fallback)
     TURN_TAILSCALE_IP=$(yq '.turn.tailscale_ip // ""' "$infra_config")
