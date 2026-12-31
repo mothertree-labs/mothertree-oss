@@ -188,7 +188,7 @@ cmd_doctor() {
     if node_dns_ok; then
       printf '  %-10s %s\n' "node DNS" "resolves"
     else
-      warn "the k3d node cannot resolve names (host DNS changed since it started). Fix: docker restart k3d-${DEVBOX_CLUSTER}-server-0, or rerun scripts/devbox up"; bad=1
+      warn "the k3d node cannot resolve names (host DNS changed since it started). Fix: rerun scripts/devbox up"; bad=1
     fi
     if node_resolv_has_host_search; then
       warn "the k3d node has host search domains (they break musl-based pods resolving cluster services). Fix: rerun scripts/devbox up"; bad=1
@@ -687,13 +687,12 @@ cluster_up() {
     node_resolv_strip_host_search
     # Existing pod sandboxes keep the resolver file they started with; recreate
     # them to pick up the clean search path. Leave kube-system (CoreDNS, svclb)
-    # alone — it does not resolve cluster services by FQDN.
-    kubectl --kubeconfig "$DEVBOX_DIR/kubeconfig.devbox.yaml" get pods -A -o json \
-      | jq -r '.items[] | select(.metadata.namespace != "kube-system") | "\(.metadata.namespace) \(.metadata.name)"' \
-      | while read -r ns pod; do
-          kubectl --kubeconfig "$DEVBOX_DIR/kubeconfig.devbox.yaml" \
-            delete pod -n "$ns" "$pod" --ignore-not-found --wait=false >/dev/null 2>&1 || true
-        done
+    # alone — it does not resolve cluster services by FQDN. This also deletes
+    # standalone pods (not recreated) and pods of running Jobs (a backoffLimit:0
+    # Job can end Failed) — acceptable on a disposable devbox.
+    kubectl --kubeconfig "$DEVBOX_DIR/kubeconfig.devbox.yaml" delete pods -A \
+      --field-selector=metadata.namespace!=kube-system --wait=false >/dev/null \
+      || die "Could not recreate the pods; delete them by hand so they pick up the clean resolver"
   fi
   ok "Cluster ready"
 }

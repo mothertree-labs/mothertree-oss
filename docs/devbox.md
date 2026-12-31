@@ -258,9 +258,16 @@ means a merged change broke the devbox.
   to resolve 'pypi.org'`, an OIDC portal failing to reach Keycloak): the k3d
   node copied the host's DNS at cluster creation, so a later host DNS change
   (DHCP lease, VPN, Wi-Fi switch) leaves it with stale resolvers. `scripts/devbox
-  doctor` reports "the k3d node cannot resolve names"; `scripts/devbox up`
-  restarts the node to pick up the current host DNS, or run `docker restart
-  k3d-devbox-server-0` and delete the stuck pods.
+  doctor` reports "the k3d node cannot resolve names"; rerun `scripts/devbox up`
+  (it updates the node resolver and recreates pods so they pick it up).
+- **Alpine/musl pods cannot resolve cluster service names** (`Name has no usable
+  address`, e.g. `pgbouncer.infra-db.svc.cluster.local` in the Docs backend):
+  Docker copies the host's `search` domains into the node, and a host search
+  suffix answering NODATA stops musl resolution before it tries the absolute
+  name. Rerun `scripts/devbox up`; it strips the node resolver's search/domain
+  lines and recreates non-`kube-system` pods. `scripts/devbox doctor` reports
+  host search domains. Do not fix this with `docker restart` — a node restart
+  (including a host reboot) can restore the host search domains.
 - **Certificate warnings in the browser**: the CA is not in your browser's
   store. Run `scripts/devbox init` again (it re-runs `mkcert -install` with the
   system and NSS stores) and restart the browser. Snap-packaged Firefox keeps
