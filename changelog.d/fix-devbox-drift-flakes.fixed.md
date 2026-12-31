@@ -1,0 +1,3 @@
+- devbox: `up` no longer fails on a fresh PostgreSQL container, which could happen because the readiness check sometimes saw the image's temporary setup server. It now checks over TCP, where only the real server listens.
+- devbox: the k3s and PostgreSQL images are pre-pulled with retries, so one lost DNS answer or registry error no longer fails `up`.
+- devhome: the box's dnsmasq drops AAAA answers while the box has no IPv6 route. A lost A query used to leave image pulls with only unreachable IPv6 addresses.

@@ -12,3 +12,7 @@ address=/{{ devhome_env_domain }}/{{ devhome_net_gateway }}
 {% for h in devhome_dns_passthrough %}
 server=/{{ h }}/{{ devhome_upstream_dns[0] }}
 {% endfor %}
+{% if devhome_dns_filter_aaaa | bool %}
+# No IPv6 uplink: answer AAAA queries with no records (see box.yml).
+filter-AAAA
+{% endif %}

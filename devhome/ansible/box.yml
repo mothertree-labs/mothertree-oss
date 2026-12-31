@@ -38,6 +38,11 @@
     k3s_image: "rancher/k3s:v1.37.3-k3s1"
     devhome_upstream_dns: ["1.1.1.1", "8.8.8.8"]
     devhome_dns_passthrough: []
+    # Drop AAAA answers while the box has no IPv6 default route. Otherwise one
+    # lost A query leaves a client (dockerd pulling an image) with only IPv6
+    # addresses, which fail with "network is unreachable" instead of retrying
+    # (devbox-drift, 2026-12-30). Follows the box: an IPv6 uplink turns it off.
+    devhome_dns_filter_aaaa: "{{ (ansible_facts['default_ipv6'] | default({})) == {} }}"
     # Beszel monitoring agent (tasks/beszel-agent.yml). Off unless the private
     # vars enable it and give the hub's public key and address.
     devhome_beszel_enabled: false
@@ -360,12 +365,14 @@
         src: box-dnsmasq.conf.j2
         dest: /etc/dnsmasq.d/devhome.conf
       register: _dnsmasq_conf
+      tags: [dnsmasq]
 
     - name: Enable dnsmasq
       ansible.builtin.systemd:
         name: dnsmasq
         enabled: true
         state: "{{ 'restarted' if _dnsmasq_conf.changed else 'started' }}"
+      tags: [dnsmasq]
 
     - name: Create the k3d cluster
       ansible.builtin.shell: |
