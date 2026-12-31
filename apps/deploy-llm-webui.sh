@@ -690,6 +690,11 @@ fi
 # env (e.g. web.search.enable=false persisted while web search was off). Also
 # delete the bogus `web_search.enable` underscore key an earlier deploy wrote
 # (Open WebUI reads `web.search.enable`).
+#
+# Also disable Open WebUI's default OpenAI provider on Ollama-backed databases
+# whose row was seeded as openai.enable=true (Open WebUI defaults it to true
+# with api.openai.com and no key). A custom OpenAI-compatible backend already
+# configured in the DB (admin panel / devbox host model) is left untouched.
 # ---------------------------------------------------------------------------
 print_status "Ensuring web-search settings in Open WebUI..."
 if kubectl get deployment open-webui -n "$NS_LLM" >/dev/null 2>&1; then
@@ -702,14 +707,45 @@ def env_bool(name, default):
         return default
     return value.lower() == "true"
 
+def db_value(db, key, default):
+    row = db.execute("SELECT value FROM config WHERE key = ?", (key,)).fetchone()
+    if not row or row[0] is None:
+        return default
+    try:
+        return json.loads(row[0])
+    except (TypeError, ValueError):
+        return row[0]
+
+db = sqlite3.connect("/app/backend/data/webui.db")
+
+def as_list(value):
+    if isinstance(value, list):
+        return value
+    if isinstance(value, str):
+        return [value]
+    return []
+
+# A custom OpenAI-compatible backend is one with a non-default base URL or an
+# API key. Open WebUI's built-in default (api.openai.com, no key) is unusable
+# and must not be treated as an active provider.
+openai_urls = as_list(db_value(db, "openai.api_base_urls", []))
+openai_keys = as_list(db_value(db, "openai.api_keys", []))
+custom_openai = any(
+    isinstance(u, str) and u.strip() and u.strip().rstrip("/") != "https://api.openai.com/v1"
+    for u in openai_urls
+) or any(isinstance(k, str) and k.strip() for k in openai_keys)
+
 desired = {
     "web.search.enable": env_bool("ENABLE_WEB_SEARCH", True),
     "web.search.engine": os.environ.get("WEB_SEARCH_ENGINE") or "searxng",
     "web.search.searxng_query_url": os.environ.get("SEARXNG_QUERY_URL") or "http://searxng.infra-llm.svc.cluster.local:8080/search",
     "web.search.bypass_embedding_and_retrieval": env_bool("BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL", False),
 }
+if custom_openai:
+    print("custom OpenAI-compatible backend configured in DB — leaving openai.enable unchanged")
+else:
+    desired["openai.enable"] = env_bool("ENABLE_OPENAI_API", False)
 
-db = sqlite3.connect("/app/backend/data/webui.db")
 changed = []
 for key, value in desired.items():
     row = db.execute("SELECT value FROM config WHERE key = ?", (key,)).fetchone()

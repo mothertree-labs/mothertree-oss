@@ -60,7 +60,10 @@ Env (set by the deploy script / container):
 
 The inference backend (in-cluster Ollama vs an external OpenAI-compatible
 API) is read from the PersistentConfig rows in webui.db, falling back to the
-ENABLE_OLLAMA_API / ENABLE_OPENAI_API env.
+ENABLE_OLLAMA_API / ENABLE_OPENAI_API env. Open WebUI enables the OpenAI
+provider by default against api.openai.com with no API key; that default is
+not a usable backend and is treated as disabled (only a non-default base URL
+or a configured API key counts as an active external backend).
 """
 
 import asyncio
@@ -100,6 +103,7 @@ CANARY_QUERIES = [
     "latest Linux kernel version",
 ]
 CHAT_URL = "http://localhost:8080/api/chat/completions"
+OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1"
 SECRET_KEY_FILES = (
     "/app/backend/.webui_secret_key",
     "/app/backend/data/.webui_secret_key",
@@ -507,11 +511,24 @@ def main():
     ollama_enabled = cfg_bool("ollama.enable", "ENABLE_OLLAMA_API", True)
 
     ollama_url = os.environ.get("OLLAMA_BASE_URL", "")
+    openai_base_urls = cfg_list("openai.api_base_urls", "OPENAI_API_BASE_URLS", ";")
+    openai_api_keys = cfg_list("openai.api_keys", "OPENAI_API_KEYS", ";")
     if openai_enabled:
-        wait_for_openai(
-            cfg_list("openai.api_base_urls", "OPENAI_API_BASE_URLS", ";"),
-            cfg_list("openai.api_keys", "OPENAI_API_KEYS", ";"),
+        has_custom_base_url = any(
+            isinstance(url, str)
+            and url.strip()
+            and url.strip().rstrip("/") != OPENAI_DEFAULT_BASE_URL
+            for url in openai_base_urls
         )
+        has_api_key = any(isinstance(key, str) and key.strip() for key in openai_api_keys)
+        if not (has_custom_base_url or has_api_key):
+            print(
+                "note: openai.enable is true but only the default api.openai.com URL "
+                "with no API key is configured — treating the OpenAI backend as disabled"
+            )
+            openai_enabled = False
+    if openai_enabled:
+        wait_for_openai(openai_base_urls or [OPENAI_DEFAULT_BASE_URL], openai_api_keys)
     if ollama_enabled:
         if not ollama_url:
             base_urls = cfg_list("ollama.base_urls", "", ",")

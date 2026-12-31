@@ -50,6 +50,13 @@ spec:
               value: "http://ollama.infra-llm.svc.cluster.local:11434"
             - name: WEBUI_AUTH
               value: "true"
+            # Open WebUI defaults ENABLE_OPENAI_API to true with
+            # https://api.openai.com/v1 and no API key. We use Ollama (or an
+            # admin-configured external backend stored in webui.db), so disable
+            # the default provider: otherwise Open WebUI polls api.openai.com
+            # and the web-search gate mistakes it for the active backend.
+            - name: ENABLE_OPENAI_API
+              value: "false"
             - name: DEFAULT_MODELS
               value: "${LLM_MODEL}"
             # Native function calling lets the model chain MCP tools (e.g.
