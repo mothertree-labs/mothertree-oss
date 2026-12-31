@@ -104,6 +104,20 @@ ok()   { printf '%s[devbox]%s %s\n' "$c_green" "$c_off" "$*"; }
 warn() { printf '%s[devbox]%s %s\n' "$c_yellow" "$c_off" "$*" >&2; }
 die()  { printf '%s[devbox]%s %s\n' "$c_red" "$c_off" "$*" >&2; exit 1; }
 
+# pull_image <ref> — make sure an image is local, retrying the pull. One lost
+# DNS answer or registry blip otherwise fails a whole `up` (devbox-drift,
+# 2026-12-30: a dropped A query left dockerd with only an unreachable IPv6
+# address for auth.docker.io). Images already present are not pulled again.
+pull_image() {
+  local ref=$1 attempt
+  docker image inspect "$ref" >/dev/null 2>&1 && return 0
+  for attempt in 1 2 3 4; do
+    docker pull -q "$ref" >/dev/null && return 0
+    [ "$attempt" -lt 4 ] && { warn "pull of $ref failed (attempt $attempt/4), retrying in $((attempt * 5))s"; sleep $((attempt * 5)); }
+  done
+  die "could not pull $ref after 4 attempts"
+}
+
 usage() { sed -n '/^# Usage:/,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
 
 k3s_image() {
@@ -625,6 +639,7 @@ cluster_up() {
     info "k3d cluster $DEVBOX_CLUSTER exists"
   else
     local img; img=$(k3s_image)
+    pull_image "$img"
     info "Creating k3d cluster $DEVBOX_CLUSTER ($img, network $DEVBOX_SUBNET, ports 127.0.0.1:80/443)..."
     # The devhome flags (devhome/ansible/box.yml), minus its tailnet bits:
     # traefik + metrics-server off, LKE-matching CIDRs and cluster DNS. Ingress
@@ -681,6 +696,7 @@ postgres_up() {
     secret '.database.postgres_password' | tr -d '\n' > "$pw_file"
     chmod 644 "$pw_file"
     # C locale + UTF8: what the PG VMs' initdb uses. Not published to the host.
+    pull_image "$DEVBOX_PG_IMAGE"
     docker run -d --name "$DEVBOX_PG_CONTAINER" --restart unless-stopped \
       --network "$net" --ip "$DEVBOX_PG_IP" \
       -v "$pw_file:/run/secrets/pg_pw:ro" -e POSTGRES_PASSWORD_FILE=/run/secrets/pg_pw \
@@ -688,12 +704,16 @@ postgres_up() {
       -v "$DEVBOX_PG_VOLUME:/var/lib/postgresql/data" \
       "$DEVBOX_PG_IMAGE" -c max_connections=300 >/dev/null
   fi
+  # Check over TCP, not the unix socket: on first start the image's entrypoint
+  # runs a temporary initdb server with listen_addresses='' (socket only),
+  # which a socket check reports ready just before it shuts down for the real
+  # start (devbox-drift, 2026-12-29). Only the real server listens on TCP.
   local i
   for i in $(seq 1 60); do
-    docker exec "$DEVBOX_PG_CONTAINER" pg_isready -U postgres -q 2>/dev/null && break
+    docker exec "$DEVBOX_PG_CONTAINER" pg_isready -h 127.0.0.1 -U postgres -q 2>/dev/null && break
     sleep 2
   done
-  docker exec "$DEVBOX_PG_CONTAINER" pg_isready -U postgres -q || die "PostgreSQL did not become ready"
+  docker exec "$DEVBOX_PG_CONTAINER" pg_isready -h 127.0.0.1 -U postgres -q || die "PostgreSQL did not become ready"
   # shellcheck source=lib/pg-bootstrap-sql.sh
   source "$REPO_ROOT/scripts/lib/pg-bootstrap-sql.sh"
   local sql; sql=$(mt_pg_bootstrap_sql "$DEVBOX_DIR/tenants/$DEVBOX_TENANT/$DEVBOX_ENV.secrets.yaml")
