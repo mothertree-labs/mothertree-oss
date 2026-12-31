@@ -190,6 +190,9 @@ cmd_doctor() {
     else
       warn "the k3d node cannot resolve names (host DNS changed since it started). Fix: docker restart k3d-${DEVBOX_CLUSTER}-server-0, or rerun scripts/devbox up"; bad=1
     fi
+    if node_resolv_has_host_search; then
+      warn "the k3d node has host search domains (they break musl-based pods resolving cluster services). Fix: rerun scripts/devbox up"; bad=1
+    fi
   fi
   # Ports 80/443 on loopback.
   if ! k3d cluster list "$DEVBOX_CLUSTER" >/dev/null 2>&1; then
@@ -561,6 +564,25 @@ node_dns_ok() {
   docker exec "k3d-${DEVBOX_CLUSTER}-server-0" nslookup pypi.org >/dev/null 2>&1
 }
 
+# node_resolv_has_host_search — Docker copies the host's search domains into the
+# node resolv.conf; kubelet appends them to every pod. musl-based images (the
+# LaSuite Docs backend/frontend) stop at the first NOERROR/NODATA answer from a
+# host search suffix (e.g. a wildcard zone on the host's search path), so they
+# fail to resolve cluster service FQDNs shorter than the pod's ndots:5
+# (pgbouncer.infra-db.svc.cluster.local). Keeping the node resolver
+# nameserver-only leaves pods with just the cluster search domains.
+node_resolv_has_host_search() {
+  docker exec "k3d-${DEVBOX_CLUSTER}-server-0" \
+    grep -qE '^[[:space:]]*(search|domain)[[:space:]]' /etc/resolv.conf
+}
+
+node_resolv_strip_host_search() {
+  # /etc/resolv.conf is a bind mount, so sed -i can't rename over it.
+  docker exec "k3d-${DEVBOX_CLUSTER}-server-0" sh -c \
+    'grep -v -E "^[[:space:]]*(search|domain)[[:space:]]" /etc/resolv.conf > /tmp/resolv.conf.new &&
+     cat /tmp/resolv.conf.new > /etc/resolv.conf && rm -f /tmp/resolv.conf.new'
+}
+
 # wait_node_ready — right after a node container restart the API can refuse
 # connections for a few seconds; retry instead of failing under set -e.
 wait_node_ready() {
@@ -656,6 +678,22 @@ cluster_up() {
     wait_node_ready || die "The k3d node did not become Ready after the DNS repair restart"
     kubectl --kubeconfig "$DEVBOX_DIR/kubeconfig.devbox.yaml" -n kube-system rollout status deploy/coredns --timeout=120s >/dev/null || true
     node_dns_ok || die "The cluster still cannot resolve names — check the host's DNS (/etc/resolv.conf)"
+  fi
+  # Host search domains get appended to every pod's resolver; a search suffix
+  # answering NODATA breaks musl-based images resolving cluster service FQDNs.
+  # Do this after any node restart, which may restore the host resolv.conf.
+  if node_resolv_has_host_search; then
+    info "Removing host search domains from the k3d node resolver (they break musl-based pods) ..."
+    node_resolv_strip_host_search
+    # Existing pod sandboxes keep the resolver file they started with; recreate
+    # them to pick up the clean search path. Leave kube-system (CoreDNS, svclb)
+    # alone — it does not resolve cluster services by FQDN.
+    kubectl --kubeconfig "$DEVBOX_DIR/kubeconfig.devbox.yaml" get pods -A -o json \
+      | jq -r '.items[] | select(.metadata.namespace != "kube-system") | "\(.metadata.namespace) \(.metadata.name)"' \
+      | while read -r ns pod; do
+          kubectl --kubeconfig "$DEVBOX_DIR/kubeconfig.devbox.yaml" \
+            delete pod -n "$ns" "$pod" --ignore-not-found --wait=false >/dev/null 2>&1 || true
+        done
   fi
   ok "Cluster ready"
 }
