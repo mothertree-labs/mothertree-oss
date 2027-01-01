@@ -255,7 +255,7 @@ _mt_infra_load_env_config() {
     export MT_MONITORING_ENABLED
 
     # LLM inference model (shared Ollama)
-    LLM_MODEL=$(yq '.llm.model // "llama3.2:1b"' "$infra_config")
+    LLM_MODEL=$(yq '.llm.model // "qwen3.5:2b-q4_K_M"' "$infra_config")
     export LLM_MODEL
 
     # LLM S3 model cache — non-secret parts (bucket/endpoint/region/prefix).

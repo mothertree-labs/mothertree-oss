@@ -31,17 +31,19 @@ spec:
     spec:
       initContainers:
         - name: restore-models
-          # Restore model weights from the S3 model cache into the shared
-          # emptyDir before Ollama starts. Idempotent (content-addressed blobs,
-          # no --delete). No-op when the bucket is empty (first-ever deploy);
-          # the main container then pulls the model directly (see below) while
-          # the seed Job populates the bucket in the background.
+          # Restore THIS model's weights from the S3 model cache into the
+          # shared emptyDir before Ollama starts. The prefix is per-model
+          # (LLM_S3_MODEL_PREFIX), so other models' weights in the bucket are
+          # never restored. Idempotent (content-addressed blobs, no --delete).
+          # No-op when the prefix is empty (first deploy of a model); the main
+          # container then pulls the model directly (see below) while the seed
+          # Job populates the prefix in the background.
           image: amazon/aws-cli:2.43.5
           command:
             - /bin/sh
             - -c
             - |
-              aws s3 sync --no-progress s3://${LLM_S3_BUCKET}/${LLM_S3_PREFIX}/ /root/.ollama/
+              aws s3 sync --no-progress s3://${LLM_S3_BUCKET}/${LLM_S3_MODEL_PREFIX}/ /root/.ollama/
           envFrom:
             - secretRef:
                 name: ollama-s3
@@ -100,14 +102,14 @@ spec:
               mountPath: /root/.ollama
           resources:
             requests:
-              # Sized for the model loaded for inference (~1.7Gi for
-              # llama3.2:1b), not the idle server. A 1Gi request made the
-              # pod the prime memory-eviction victim whenever inference
-              # ran (usage exceeded request by ~0.7Gi). 1536Mi is the
-              # largest request that still fits current node packing
-              # without forcing a scale-up; usage can still slightly
-              # exceed it, so the web-search gate also tolerates a
-              # transient Ollama restart.
+              # Sized for the model loaded for inference (~2.3Gi for
+              # qwen3.5:2b-q4_K_M: ~1.3Gi weights + ~0.7Gi vision
+              # projector + KV cache/overhead), not the idle server. A 1Gi
+              # request made the pod the prime memory-eviction victim
+              # whenever inference ran. 1536Mi is the largest request that
+              # still fits current node packing without forcing a scale-up;
+              # usage still exceeds it during inference, so the web-search
+              # gate also tolerates a transient Ollama restart.
               cpu: "500m"
               memory: "1536Mi"
             limits:

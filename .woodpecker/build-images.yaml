@@ -51,3 +51,13 @@ steps:
     commands:
       - ci/scripts/build-image.sh perf
     depends_on: []
+
+  - name: build-docs-mcp
+    image: bash
+    environment:
+      CONTAINER_REGISTRY:
+        from_secret: container_registry
+      DOCKER_CONFIG: /home/woodpecker/.docker
+    commands:
+      - ci/scripts/build-image.sh docs-mcp
+    depends_on: []

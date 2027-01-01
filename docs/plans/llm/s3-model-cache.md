@@ -204,7 +204,20 @@ in the infra tenant secrets as `llm.s3_secret`.
 4. Post-deploy: `kubectl get pvc,pv -n infra-llm` is empty; `kubectl rollout
    restart deploy/ollama -n infra-llm` restores weights in seconds, model listed
    in `/api/tags`.
-5. **Manual cleanup on envs that predate this change (prod/prod-eu):** the old
+5. **Per-model prefix migration (all envs):** the model cache is now stored
+   under `<s3_prefix>/<name>/<tag>/` instead of the old flat `<s3_prefix>/`.
+   After the first deploy with the new layout, the seed Job re-uploads the
+   configured model under the new prefix; the old flat objects (e.g.
+   `ollama/models/...`) are no longer read and can be removed once the new
+   prefix is populated:
+
+   ```
+   # confirm the new per-model prefix has the model manifest first
+   aws s3 ls s3://<bucket>/<s3_prefix>/<name>/<tag>/models/manifests/registry.ollama.ai/library/<name>/<tag>
+   # then remove the old flat tree (keeps per-model directories)
+   aws s3 rm --recursive s3://<bucket>/<s3_prefix>/models
+   ```
+6. **Manual cleanup on envs that predate this change (prod/prod-eu):** the old
    `ollama-models` PVC is orphaned — the deployment no longer references it but
    nothing deletes it. It was created with `linode-block-storage-retain`, so
    deleting the PVC alone leaves the PV `Released` and the underlying Linode

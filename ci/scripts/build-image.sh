@@ -4,7 +4,7 @@
 # Skips build if the image:version already exists in the registry (idempotent).
 #
 # Usage: ci/scripts/build-image.sh <component>
-#   Components: admin-portal, account-portal, roundcube, perf
+#   Components: admin-portal, account-portal, roundcube, perf, docs-mcp
 
 set -euo pipefail
 
@@ -17,9 +17,10 @@ case "${COMPONENT}" in
   account-portal)  VERSION_FILE="${REPO_ROOT}/apps/account-portal/VERSION" ;;
   roundcube)       VERSION_FILE="${REPO_ROOT}/apps/docker/roundcube/VERSION" ;;
   perf)            VERSION_FILE="${REPO_ROOT}/perf/VERSION" ;;
+  docs-mcp)        VERSION_FILE="${REPO_ROOT}/apps/docs-mcp/VERSION" ;;
   *)
     echo "Unknown component: ${COMPONENT}"
-    echo "Valid: admin-portal, account-portal, roundcube, perf"
+    echo "Valid: admin-portal, account-portal, roundcube, perf, docs-mcp"
     exit 1
     ;;
 esac
@@ -74,6 +75,10 @@ case "${COMPONENT}" in
   perf)
     IMAGE_TAG="${IMAGE_NAME}:${TAG}" PUSH=true PLATFORMS="linux/amd64" \
       "${REPO_ROOT}/apps/scripts/perf/build-k6-image.sh"
+    ;;
+  docs-mcp)
+    IMAGE_TAG="${IMAGE_NAME}:${TAG}" PUSH=true PLATFORMS="linux/amd64" \
+      "${REPO_ROOT}/ci/scripts/build-docs-mcp.sh"
     ;;
 esac
 

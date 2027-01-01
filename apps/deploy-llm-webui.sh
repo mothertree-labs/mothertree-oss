@@ -138,8 +138,48 @@ else
         -H "Authorization: Bearer $TOKEN" \
         -H "Content-Type: application/json" \
         -d "$CLIENT_CONFIG" > /dev/null
+    CLIENT_UUID=$(curl -s "$KEYCLOAK_URL/admin/realms/$TENANT_KEYCLOAK_REALM/clients?clientId=open-webui" \
+        -H "Authorization: Bearer $TOKEN" | jq -r '.[0].id // empty')
+fi
+if [ -z "$CLIENT_UUID" ] || [ "$CLIENT_UUID" = "null" ]; then
+    print_error "Could not resolve the open-webui client id in realm $TENANT_KEYCLOAK_REALM"
+    exit 1
 fi
 print_success "Open WebUI OIDC client configured"
+
+# The docs-mcp service forwards the user's Open WebUI access token to Docs'
+# external API. Keycloak 26.8 only allows a confidential client to introspect
+# a token whose audience includes it, so add docs-app to open-webui tokens
+# (Docs' resource server introspects as the docs-app client).
+if [ "${DOCS_ENABLED:-false}" = "true" ]; then
+    print_status "Ensuring open-webui token audience includes docs-app..."
+    MAPPER_ID=$(curl -s "$KEYCLOAK_URL/admin/realms/$TENANT_KEYCLOAK_REALM/clients/$CLIENT_UUID/protocol-mappers/models" \
+        -H "Authorization: Bearer $TOKEN" | jq -r '.[] | select(.name == "docs-app-audience") | .id // empty')
+    MAPPER_CONFIG=$(jq -cn '{
+        name: "docs-app-audience",
+        protocol: "openid-connect",
+        protocolMapper: "oidc-audience-mapper",
+        consentRequired: false,
+        config: {
+            "included.client.audience": "docs-app",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "lightweight.claim": "false"
+        }
+    }')
+    if [ -z "$MAPPER_ID" ] || [ "$MAPPER_ID" = "null" ]; then
+        MAPPER_CODE=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
+            "$KEYCLOAK_URL/admin/realms/$TENANT_KEYCLOAK_REALM/clients/$CLIENT_UUID/protocol-mappers/models" \
+            -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "$MAPPER_CONFIG")
+        [ "$MAPPER_CODE" = "201" ] || { print_error "Failed to create docs-app audience mapper (HTTP $MAPPER_CODE)"; exit 1; }
+    else
+        MAPPER_CODE=$(curl -s -o /dev/null -w "%{http_code}" -X PUT \
+            "$KEYCLOAK_URL/admin/realms/$TENANT_KEYCLOAK_REALM/clients/$CLIENT_UUID/protocol-mappers/models/$MAPPER_ID" \
+            -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "$MAPPER_CONFIG")
+        [ "$MAPPER_CODE" = "204" ] || { print_error "Failed to update docs-app audience mapper (HTTP $MAPPER_CODE)"; exit 1; }
+    fi
+    print_success "open-webui access tokens carry audience docs-app"
+fi
 
 # Kill the port-forward — no longer needed
 kill $PF_PID 2>/dev/null || true
@@ -289,16 +329,18 @@ print_status "Applying Open WebUI manifests..."
 # Resolve infra config path to read LLM_MODEL
 _mt_resolve_infra_config "$MT_ENV" 2>/dev/null || true
 if [ -n "$MT_INFRA_CONFIG" ] && [ -f "$MT_INFRA_CONFIG" ]; then
-  LLM_MODEL=$(yq '.llm.model // "llama3.2:1b"' "$MT_INFRA_CONFIG")
+  LLM_MODEL=$(yq '.llm.model // "qwen3.5:2b-q4_K_M"' "$MT_INFRA_CONFIG")
 else
-  LLM_MODEL="llama3.2:1b"
+  LLM_MODEL="qwen3.5:2b-q4_K_M"
 fi
 export LLM_MODEL
 
 # Choose volume type based on environment.
 # Dev: emptyDir is fine (ephemeral, matches Linode block-storage cap).
-# Prod: PVC survives restarts and avoids conversation data loss.
-if [ "$MT_ENV" = "prod" ]; then
+# Prod and devbox: PVC survives restarts, avoids conversation data loss and
+# keeps Open WebUI's ~900 MB embedding-model cache instead of re-downloading
+# it from HuggingFace on every pod start.
+if [ "$MT_ENV" = "prod" ] || [ "$MT_ENV" = "devbox" ]; then
     LLM_WEBUI_STORAGE_VALUE="persistentVolumeClaim:
             claimName: llm-data-${MT_TENANT}"
     print_status "Creating PVC for Open WebUI data (${LLM_STORAGE_SIZE})..."
@@ -319,6 +361,79 @@ else
     LLM_WEBUI_STORAGE_VALUE="emptyDir: {}"
 fi
 export LLM_WEBUI_STORAGE_VALUE
+
+# Register MCP tool servers:
+#  - the tenant docs-mcp connector when Docs is enabled (auth_type=system_oauth
+#    forwards the signed-in user's Keycloak token to docs-mcp, which passes it
+#    through to Docs' external API);
+#  - optional extra connections from MT_LLM_TOOL_SERVER_CONNECTIONS_FILE, a
+#    JSON array of connection objects. scripts/devbox sets this to
+#    .devbox/mcp/connection.json for a host-local MCP server when present.
+_mcp_connections='[]'
+if [ "${DOCS_ENABLED:-false}" = "true" ]; then
+  _docs_mcp_connection=$(jq -cn --arg url "http://docs-mcp.${NS_DOCS}.svc.cluster.local:8765/mcp" '[{
+    url: $url,
+    path: "",
+    type: "mcp",
+    auth_type: "system_oauth",
+    forward_cookies: false,
+    headers: {},
+    key: "",
+    config: {
+      enable: true,
+      access_grants: [{
+        id: "docs-mcp-user-read",
+        principal_type: "user",
+        principal_id: "*",
+        permission: "read"
+      }]
+    },
+    info: {
+      id: "docs-mcp",
+      name: "Mother Tree Docs",
+      description: "Search and read documents in Mother Tree Docs"
+    }
+  }]')
+  _mcp_connections=$(jq -cn --argjson a "$_mcp_connections" --argjson b "$_docs_mcp_connection" '$a + $b')
+fi
+if [ -n "${MT_LLM_TOOL_SERVER_CONNECTIONS_FILE:-}" ]; then
+  if [ ! -f "$MT_LLM_TOOL_SERVER_CONNECTIONS_FILE" ]; then
+    print_error "MT_LLM_TOOL_SERVER_CONNECTIONS_FILE does not exist: $MT_LLM_TOOL_SERVER_CONNECTIONS_FILE"
+    exit 1
+  fi
+  if ! jq -e 'type == "array" and all(.[]; ((.url // "") | type == "string" and length > 0) and ((.info.id // "") | length > 0))' \
+      "$MT_LLM_TOOL_SERVER_CONNECTIONS_FILE" >/dev/null 2>&1; then
+    print_error "MT_LLM_TOOL_SERVER_CONNECTIONS_FILE must be a JSON array of MCP connections with url and info.id: $MT_LLM_TOOL_SERVER_CONNECTIONS_FILE"
+    exit 1
+  fi
+  _extra_mcp_connections=$(jq -c '.' "$MT_LLM_TOOL_SERVER_CONNECTIONS_FILE")
+  _mcp_connections=$(jq -cn --argjson a "$_mcp_connections" --argjson b "$_extra_mcp_connections" '$a + $b')
+fi
+DOCS_MCP_TOOL_SERVER_CONNECTIONS="$_mcp_connections"
+# Enable builtin tools ONLY for web search. With native function calling,
+# capabilities.builtin_tools turns on the whole builtin suite (~29 tool
+# definitions), which overflows a small context window; tool results then get
+# truncated and never reach the model, so it loops on repeated tool calls.
+# builtinTools narrows injection to the web_search category (search_web +
+# fetch_url); Open WebUI's utils/tools.py checks both capability and category.
+_web_search_builtin_tools='{
+  "web_search": true,
+  "automations": false, "calendar": false, "channels": false, "chats": false,
+  "code_interpreter": false, "files": false, "image_generation": false,
+  "knowledge": false, "memory": false, "models": false, "notes": false,
+  "notifications": false, "skills": false, "subagents": false, "tasks": false,
+  "time": false, "todos": false, "tools": false, "user_input": false,
+  "users": false, "video_generation": false, "visualizations": false
+}'
+if [ "$(jq 'length' <<<"$_mcp_connections")" -gt 0 ]; then
+  DOCS_MCP_DEFAULT_MODEL_METADATA=$(jq -cn --argjson conns "$_mcp_connections" \
+    --argjson bt "$_web_search_builtin_tools" \
+    '{toolIds: [$conns[] | "server:mcp:\(.info.id)"], capabilities: {builtin_tools: true}, builtinTools: $bt}')
+else
+  DOCS_MCP_DEFAULT_MODEL_METADATA=$(jq -cn --argjson bt "$_web_search_builtin_tools" \
+    '{capabilities: {builtin_tools: true}, builtinTools: $bt}')
+fi
+export DOCS_MCP_TOOL_SERVER_CONNECTIONS DOCS_MCP_DEFAULT_MODEL_METADATA
 
 WEBUI_MANIFEST=$(mktemp) || exit 1
 envsubst < "${REPO_ROOT}/apps/manifests/llm/open-webui-tenant.yaml.tpl" > "$WEBUI_MANIFEST"
@@ -375,41 +490,297 @@ kubectl run -n "$NS_LLM" --rm -i --restart=Never llm-oidc-check \
 # Restart if changes were detected
 mt_restart_if_changed deployment/open-webui -n "$NS_LLM"
 
+# Config rows below are written straight into webui.db while the pod is
+# running; Open WebUI caches them, so a write needs a restart to take effect.
+# The remote scripts exit 0 (no change) or 10 (row changed); anything else is a
+# real failure and aborts the deploy.
+_webui_db_changed=false
+_webui_db_upsert() {
+    local rc=0
+    kubectl exec -i -n "$NS_LLM" deploy/open-webui -- python3 - || rc=$?
+    case "$rc" in
+        0) ;;
+        10) _webui_db_changed=true ;;
+        *)
+            print_error "Open WebUI config DB update failed (exit $rc)"
+            return "$rc"
+            ;;
+    esac
+}
+
 # ---------------------------------------------------------------------------
-# 10. Ensure legacy function calling (web search wiring)
+# 10. Ensure native function calling (multi-step MCP tools)
 #
-# Open WebUI 0.11 defaults to native function calling, which routes web
-# search through the injected search_web tool — unreliable for the pinned
-# small model (see the DEFAULT_MODEL_PARAMS comment in
-# apps/manifests/llm/open-webui-tenant.yaml.tpl). Force the legacy path so
-# the BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL forced-RAG handler runs.
+# Native FC sends the tool schemas to the model and loops tool call → result
+# → next tool call, which MCP tools like search_documents → read_document
+# need. Legacy FC is one-shot and the main model never sees the tool schemas
+# (see the DEFAULT_MODEL_PARAMS comment in
+# apps/manifests/llm/open-webui-tenant.yaml.tpl).
 #
 # The DEFAULT_MODEL_PARAMS env in the template only seeds a FRESH webui.db.
-# On PVC-backed databases the row already exists (e.g. seeded as "{}" on an
-# earlier version) and shadows the env, so upsert it here idempotently.
+# On PVC-backed databases the row already exists (e.g. seeded as "legacy" on
+# an earlier version) and shadows the env, so upsert it here idempotently.
 # ---------------------------------------------------------------------------
-print_status "Ensuring legacy function calling for web search in Open WebUI..."
+print_status "Ensuring native function calling in Open WebUI..."
 if kubectl get deployment open-webui -n "$NS_LLM" >/dev/null 2>&1; then
-    kubectl exec -i -n "$NS_LLM" deploy/open-webui -- sh -c 'python3 -' <<'PYEOF'
-import sqlite3, time, json
+    _webui_db_upsert <<'PYEOF'
+import sqlite3, sys, time, json
 db = sqlite3.connect("/app/backend/data/webui.db")
 cur = db.execute("SELECT value FROM config WHERE key = 'models.default_params'")
 row = cur.fetchone()
 current = json.loads(row[0]) if row and row[0] else {}
-if current.get("function_calling") != "legacy":
-    current["function_calling"] = "legacy"
+changed = False
+if current.get("function_calling") != "native":
+    current["function_calling"] = "native"
     db.execute(
         "INSERT OR REPLACE INTO config (key, value, updated_at) VALUES (?, ?, ?)",
         ("models.default_params", json.dumps(current), int(time.time() * 1000)),
     )
     db.commit()
+    changed = True
     print("models.default_params upserted:", json.dumps(current))
 else:
-    print("models.default_params already legacy — no change")
+    print("models.default_params already native — no change")
+if changed:
+    sys.exit(10)
 PYEOF
-    print_success "Legacy function calling enabled (models.default_params.function_calling=legacy)"
+    print_success "Native function calling enabled (models.default_params.function_calling=native)"
 else
     print_warning "open-webui Deployment not found in $NS_LLM — skipped config upsert (run deploy-llm-webui.sh after the app exists)"
+fi
+
+# ---------------------------------------------------------------------------
+# 10b. Ensure the MCP connectors are in the Open WebUI config DB
+#
+# The TOOL_SERVER_CONNECTIONS env in the template only seeds a FRESH webui.db.
+# On PVC-backed databases the existing row shadows the env, so merge the
+# desired docs-mcp / devbox-local connections in (preserving other
+# admin-configured servers).
+# ---------------------------------------------------------------------------
+print_status "Ensuring MCP connectors are registered in Open WebUI..."
+if kubectl get deployment open-webui -n "$NS_LLM" >/dev/null 2>&1; then
+    _webui_db_upsert <<'PYEOF'
+import json, os, sqlite3, sys, time
+desired = json.loads(os.environ.get("TOOL_SERVER_CONNECTIONS", "[]") or "[]")
+def connection_id(conn):
+    return (conn.get("info") or {}).get("id")
+desired_by_id = {}
+for conn in desired:
+    cid = connection_id(conn)
+    if cid:
+        desired_by_id[cid] = conn
+managed_ids = {"docs-mcp", *desired_by_id}
+db = sqlite3.connect("/app/backend/data/webui.db")
+changed = False
+row = db.execute("SELECT value FROM config WHERE key = 'tool_server.connections'").fetchone()
+try:
+    current = json.loads(row[0]) if row and row[0] else []
+except ValueError:
+    current = []
+# Replace managed connections in place so the list order stays stable and
+# repeated deploys do not rewrite the row when nothing changed.
+merged = []
+seen = set()
+for conn in current:
+    cid = connection_id(conn)
+    if cid in managed_ids:
+        if cid in desired_by_id and cid not in seen:
+            merged.append(desired_by_id[cid])
+            seen.add(cid)
+    else:
+        merged.append(conn)
+for cid, conn in desired_by_id.items():
+    if cid not in seen:
+        merged.append(conn)
+if merged != current:
+    db.execute(
+        "INSERT OR REPLACE INTO config (key, value, updated_at) VALUES (?, ?, ?)",
+        ("tool_server.connections", json.dumps(merged), int(time.time() * 1000)),
+    )
+    db.commit()
+    changed = True
+    print("tool_server.connections upserted with managed MCP connectors")
+else:
+    print("tool_server.connections already current — no change")
+
+# Make the connector selected by default for new chats: merge our tool id into
+# models.default_metadata.toolIds, preserving other default metadata/tools.
+desired_meta = json.loads(os.environ.get("DEFAULT_MODEL_METADATA", "{}") or "{}")
+desired_tool_ids = list(desired_meta.get("toolIds") or [])
+desired_caps = desired_meta.get("capabilities")
+if not isinstance(desired_caps, dict):
+    desired_caps = {}
+
+managed_tool_ids = {"server:mcp:docs-mcp"}
+for conn in json.loads(os.environ.get("TOOL_SERVER_CONNECTIONS", "[]") or "[]"):
+    cid = connection_id(conn)
+    if cid:
+        managed_tool_ids.add(f"server:mcp:{cid}")
+managed_capability_keys = {"builtin_tools"}
+
+row = db.execute("SELECT value FROM config WHERE key = 'models.default_metadata'").fetchone()
+try:
+    meta = json.loads(row[0]) if row and row[0] else {}
+except ValueError:
+    meta = {}
+if not isinstance(meta, dict):
+    meta = {}
+
+before = json.loads(json.dumps(meta))
+
+existing_tool_ids = list(meta.get("toolIds") or [])
+new_tool_ids = [tid for tid in existing_tool_ids if tid not in managed_tool_ids]
+for tid in desired_tool_ids:
+    if tid not in new_tool_ids:
+        new_tool_ids.append(tid)
+if new_tool_ids:
+    meta["toolIds"] = new_tool_ids
+else:
+    meta.pop("toolIds", None)
+
+caps = meta.get("capabilities")
+if not isinstance(caps, dict):
+    caps = {}
+caps = dict(caps)
+for key in managed_capability_keys:
+    if key in desired_caps:
+        caps[key] = desired_caps[key]
+    else:
+        caps.pop(key, None)
+if caps:
+    meta["capabilities"] = caps
+else:
+    meta.pop("capabilities", None)
+
+desired_builtin_tools = desired_meta.get("builtinTools")
+if isinstance(desired_builtin_tools, dict):
+    bt = meta.get("builtinTools")
+    if not isinstance(bt, dict):
+        bt = {}
+    bt = dict(bt)
+    for key, value in desired_builtin_tools.items():
+        bt[key] = value
+    if bt:
+        meta["builtinTools"] = bt
+    else:
+        meta.pop("builtinTools", None)
+
+if meta != before:
+    db.execute(
+        "INSERT OR REPLACE INTO config (key, value, updated_at) VALUES (?, ?, ?)",
+        ("models.default_metadata", json.dumps(meta), int(time.time() * 1000)),
+    )
+    db.commit()
+    changed = True
+    print("models.default_metadata upserted with MCP defaults")
+else:
+    print("models.default_metadata already current — no change")
+if changed:
+    sys.exit(10)
+PYEOF
+else
+    print_warning "open-webui Deployment not found in $NS_LLM — skipped MCP connector upsert"
+fi
+
+# ---------------------------------------------------------------------------
+# 10c. Ensure web-search settings in the Open WebUI config DB
+#
+# ENABLE_WEB_SEARCH / WEB_SEARCH_ENGINE / SEARXNG_QUERY_URL in the template
+# only seed a FRESH webui.db; on PVC-backed databases stored rows shadow the
+# env (e.g. web.search.enable=false persisted while web search was off). Also
+# delete the bogus `web_search.enable` underscore key an earlier deploy wrote
+# (Open WebUI reads `web.search.enable`).
+#
+# Also disable Open WebUI's default OpenAI provider on Ollama-backed databases
+# whose row was seeded as openai.enable=true (Open WebUI defaults it to true
+# with api.openai.com and no key). A custom OpenAI-compatible backend already
+# configured in the DB (admin panel / devbox host model) is left untouched.
+# ---------------------------------------------------------------------------
+print_status "Ensuring web-search settings in Open WebUI..."
+if kubectl get deployment open-webui -n "$NS_LLM" >/dev/null 2>&1; then
+    _webui_db_upsert <<'PYEOF'
+import json, os, sqlite3, sys, time
+
+def env_bool(name, default):
+    value = os.environ.get(name)
+    if value is None or value == "":
+        return default
+    return value.lower() == "true"
+
+def db_value(db, key, default):
+    row = db.execute("SELECT value FROM config WHERE key = ?", (key,)).fetchone()
+    if not row or row[0] is None:
+        return default
+    try:
+        return json.loads(row[0])
+    except (TypeError, ValueError):
+        return row[0]
+
+db = sqlite3.connect("/app/backend/data/webui.db")
+
+def as_list(value):
+    if isinstance(value, list):
+        return value
+    if isinstance(value, str):
+        return [value]
+    return []
+
+# A custom OpenAI-compatible backend is one with a non-default base URL or an
+# API key. Open WebUI's built-in default (api.openai.com, no key) is unusable
+# and must not be treated as an active provider.
+openai_urls = as_list(db_value(db, "openai.api_base_urls", []))
+openai_keys = as_list(db_value(db, "openai.api_keys", []))
+custom_openai = any(
+    isinstance(u, str) and u.strip() and u.strip().rstrip("/") != "https://api.openai.com/v1"
+    for u in openai_urls
+) or any(isinstance(k, str) and k.strip() for k in openai_keys)
+
+desired = {
+    "web.search.enable": env_bool("ENABLE_WEB_SEARCH", True),
+    "web.search.engine": os.environ.get("WEB_SEARCH_ENGINE") or "searxng",
+    "web.search.searxng_query_url": os.environ.get("SEARXNG_QUERY_URL") or "http://searxng.infra-llm.svc.cluster.local:8080/search",
+    "web.search.bypass_embedding_and_retrieval": env_bool("BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL", False),
+}
+if custom_openai:
+    print("custom OpenAI-compatible backend configured in DB — leaving openai.enable unchanged")
+else:
+    desired["openai.enable"] = env_bool("ENABLE_OPENAI_API", False)
+
+changed = []
+for key, value in desired.items():
+    row = db.execute("SELECT value FROM config WHERE key = ?", (key,)).fetchone()
+    try:
+        current = json.loads(row[0]) if row and row[0] is not None else None
+    except (TypeError, ValueError):
+        current = row[0] if row else None
+    if current != value:
+        db.execute(
+            "INSERT OR REPLACE INTO config (key, value, updated_at) VALUES (?, ?, ?)",
+            (key, json.dumps(value), int(time.time() * 1000)),
+        )
+        changed.append(key)
+if db.execute("SELECT 1 FROM config WHERE key = 'web_search.enable'").fetchone():
+    db.execute("DELETE FROM config WHERE key = 'web_search.enable'")
+    changed.append("web_search.enable (deleted)")
+if changed:
+    db.commit()
+    print("web-search config updated:", ", ".join(changed))
+else:
+    print("web-search config already current — no change")
+if changed:
+    sys.exit(10)
+PYEOF
+else
+    print_warning "open-webui Deployment not found in $NS_LLM — skipped web-search config upsert"
+fi
+
+# Open WebUI reads webui.db config at startup; restart once if any of §10,
+# §10b or §10c changed a row so the running pod picks it up deterministically.
+if [ "$_webui_db_changed" = "true" ]; then
+    print_status "Open WebUI config DB changed — restarting deployment/open-webui to load it"
+    kubectl rollout restart deployment/open-webui -n "$NS_LLM"
+else
+    print_status "Open WebUI config DB already current — no restart needed"
 fi
 
 # ---------------------------------------------------------------------------

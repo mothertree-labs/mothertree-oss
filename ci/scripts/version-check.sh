@@ -109,10 +109,11 @@ check_pin "admin-portal"   "apps/admin-portal/VERSION"    "ADMIN_PORTAL_IMAGE_TA
 check_pin "account-portal" "apps/account-portal/VERSION"  "ACCOUNT_PORTAL_IMAGE_TAG"
 check_pin "roundcube"      "apps/docker/roundcube/VERSION" "ROUNDCUBE_IMAGE_TAG"
 check_pin "perf"           "perf/VERSION"                 "PERF_IMAGE_TAG"
+check_pin "docs-mcp"       "apps/docs-mcp/VERSION"       "DOCS_MCP_IMAGE_TAG"
 
-# A fifth component must not be silently unguarded -- that is the same
+# No image pin may be silently unguarded -- that is the same
 # "nothing ever compared them" failure this gate exists to prevent.
-_vc_checked="ADMIN_PORTAL_IMAGE_TAG ACCOUNT_PORTAL_IMAGE_TAG ROUNDCUBE_IMAGE_TAG PERF_IMAGE_TAG"
+_vc_checked="ADMIN_PORTAL_IMAGE_TAG ACCOUNT_PORTAL_IMAGE_TAG ROUNDCUBE_IMAGE_TAG PERF_IMAGE_TAG DOCS_MCP_IMAGE_TAG"
 while IFS= read -r _vc_key; do
   case " $_vc_checked " in
     *" $_vc_key "*) ;;
@@ -221,6 +222,10 @@ check_component "roundcube" \
 check_component "perf" \
   "perf/VERSION" \
   "perf/"
+
+check_component "docs-mcp" \
+  "apps/docs-mcp/VERSION" \
+  "apps/docs-mcp/"
 
 if [ "$FAIL" -ne 0 ]; then
   echo ""

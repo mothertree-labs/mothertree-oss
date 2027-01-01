@@ -19,6 +19,7 @@ on:
       - "apps/admin-portal/**"
       - "apps/account-portal/**"
       - "apps/docker/roundcube/**"
+      - "apps/docs-mcp/**"
       - "perf/**"
 
 permissions:
@@ -51,6 +52,7 @@ jobs:
           VERSION_MAP["apps/admin-portal"]="apps/admin-portal/VERSION:ADMIN_PORTAL_IMAGE_TAG"
           VERSION_MAP["apps/account-portal"]="apps/account-portal/VERSION:ACCOUNT_PORTAL_IMAGE_TAG"
           VERSION_MAP["apps/docker/roundcube"]="apps/docker/roundcube/VERSION:ROUNDCUBE_IMAGE_TAG"
+          VERSION_MAP["apps/docs-mcp"]="apps/docs-mcp/VERSION:DOCS_MCP_IMAGE_TAG"
           VERSION_MAP["perf"]="perf/VERSION:PERF_IMAGE_TAG"
 
           BUMPED=""

@@ -24,11 +24,57 @@ on your machine and is throwaway.
 - **everything** (`init --profile everything [--llm-model M]`): full plus
   **Office** (Collabora, opened from Files) and the **LLM chat** (Open WebUI
   with an Ollama backend and SearXNG web search). The model defaults to
-  `llama3.2:1b`; pick a smaller one such as `qwen2.5:0.5b` with `--llm-model`
+  `qwen3.5:2b-q4_K_M`; pick a smaller one such as `qwen2.5:0.5b` with `--llm-model`
   (any Ollama model name; remembered in `.devbox/llm-model`). Unlike the real
   environments there is no S3 model cache: Ollama pulls the model from
   ollama.com whenever its pod starts.
 - **minimal** (`init --profile minimal`): the same as standard without Matrix, Docs and S3.
+
+### Using a model server on the host (manual workaround)
+
+The LLM chat normally runs Ollama inside the cluster. To use a local
+OpenAI-compatible server on the host instead (LM Studio, vLLM, ...), without
+code changes:
+
+1. Run the server on loopback (e.g. `127.0.0.1:1234`) and note the model name
+   it serves.
+2. Add only the model name to `.devbox/infra/devbox.config.yaml` (leave
+   `llm.enabled` unset so devbox does not deploy local Ollama; SearXNG is still
+   deployed for web search when the WebUI is enabled):
+
+   ```yaml
+   llm:
+     model: qwen/qwen3.5-9b
+   ```
+
+   and enable the WebUI in `.devbox/tenants/devbox/devbox.config.yaml`
+   (`features.llm_enabled: true`).
+3. Pods cannot reach the host's loopback. Relay the port on the k3d bridge
+   gateway (`172.29.0.1`); this is not persistent across reboots:
+
+   ```bash
+   socat TCP-LISTEN:1234,bind=172.29.0.1,reuseaddr,fork TCP:127.0.0.1:1234 &
+   ```
+
+4. Deploy: `scripts/devbox up` (or `scripts/devbox deploy llm-webui`).
+5. In Open WebUI's admin settings (**Admin Panel → Settings → Connections**),
+   enable the OpenAI API with base URL `http://172.29.0.1:1234/v1` and an API
+   key (any value if the server ignores it), then disable the Ollama API.
+   The connection is stored in `webui.db` on the PVC and survives redeploys.
+   (Env vars such as `ENABLE_OPENAI_API`, `OPENAI_API_BASE_URLS` and
+   `OPENAI_API_KEYS` only seed a fresh database; stored config rows win.)
+   Web search works with the in-cluster SearXNG; Open WebUI injects its builtin
+   `search_web`/`fetch_url` tools under native function calling, so the model
+   must support tool calls. The web-search gate exercises that path.
+
+### Local MCP server with Open WebUI
+
+If `.devbox/mcp/ctl.sh` and `.devbox/mcp/connection.json` exist, `scripts/devbox
+up` (and `scripts/devbox deploy llm-webui`) starts that host-local MCP server
+whenever the LLM WebUI is enabled. Its connection definitions are passed to
+`deploy-llm-webui.sh`, which registers them in Open WebUI alongside the tenant
+`docs-mcp` connector and adds them to the default model's `toolIds`. `down`
+and `nuke` stop the server.
 
 ## Requirements
 
@@ -115,7 +161,7 @@ the devbox, so you can run things like `kubectl get pods -A` or
 | `doctor` | Check tools, docker access, `*.localhost` resolution, ports, memory, browser CA trust |
 | `init [--profile minimal\|standard\|full\|everything] [--llm-model M] [--regenerate]` | Write `.devbox/` and create + trust the local CA. Re-running keeps the secrets, the last profile and the LLM model |
 | `up` | Create or reuse the cluster and PostgreSQL, build missing portal images, run `deploy_infra`, start the S3 gateway and `create_env` |
-| `build <component>` | Build `admin-portal`, `account-portal` or `roundcube` locally and import it |
+| `build <component>` | Build `admin-portal`, `account-portal`, `roundcube` or `docs-mcp` locally and import it |
 | `deploy <app>` | Run `apps/deploy-<app>.sh -e devbox -t devbox` |
 | `e2e <spec> [args]` | Run Playwright against the devbox (with mail on, it port-forwards Stalwart's IMAPS and submission ports for the mail specs); specs for switched-off features skip |
 | `users <args>` | `scripts/dev-test-users.sh` against the devbox |

@@ -50,21 +50,52 @@ test.describe('LLM', () => {
     await loginToApp(page, urls.llm, TEST_USERS.member.username, TEST_USERS.member.password);
     await page.waitForLoadState('load');
 
-    // Handle SSO button if Open WebUI shows landing page instead of auto-redirecting
-    // Check multiple times as page might still be loading
-    for (let i = 0; i < 5; i++) {
-      const ssoBtn = page.locator('button:has-text("Continue with SSO")');
-      if (await ssoBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
+    // Open WebUI 0.14 redirects client-side from `/` to an auth landing page
+    // that first shows "Get started" and only then reveals "Continue with SSO".
+    // With an existing Keycloak session, SSO may bounce straight back to the
+    // app. Wait for whichever state appears instead of racing the redirect.
+    const getStartedBtn = page.locator('button:has-text("Get started")');
+    const ssoBtn = page.locator('button:has-text("Continue with SSO")');
+    const modelSelectorBtn = page.locator('#model-selector-model-button');
+    for (let i = 0; i < 20; i++) {
+      if (page.url().includes('auth.')) {
+        await keycloakLogin(page, TEST_USERS.member.username, TEST_USERS.member.password);
+        await page.waitForLoadState('load');
+        break;
+      }
+      if (await getStartedBtn.isVisible().catch(() => false)) {
+        await getStartedBtn.click();
+        await page.waitForLoadState('load');
+        await page.waitForTimeout(250);
+        continue;
+      }
+      if (await ssoBtn.isVisible().catch(() => false)) {
         await ssoBtn.evaluate((el: HTMLElement) => el.click());
         await page.waitForLoadState('load');
-        // After SSO click, may redirect to Keycloak
         if (page.url().includes('auth.')) {
-          await keycloakLogin(page, TEST_USERS.member.username, TEST_USERS.member.password);
-          await page.waitForLoadState('load');
+          // Keycloak either shows the login form or redirects straight back
+          // when an SSO session already exists.
+          const outcome = await Promise.race([
+            page
+              .locator('#passkey-login-btn, #username:visible, #mt-password, #try-another-way')
+              .first()
+              .waitFor({ state: 'attached', timeout: 10_000 })
+              .then(() => 'form' as const),
+            page
+              .waitForURL((u) => !u.hostname.startsWith('auth.'), { timeout: 10_000 })
+              .then(() => 'redirected' as const),
+          ]).catch(() => 'timeout' as const);
+          if (outcome === 'form') {
+            await keycloakLogin(page, TEST_USERS.member.username, TEST_USERS.member.password);
+            await page.waitForLoadState('load');
+          }
         }
         break;
       }
-      await page.waitForTimeout(1000);
+      if (await modelSelectorBtn.isVisible().catch(() => false)) {
+        break;
+      }
+      await page.waitForTimeout(500);
     }
 
     // Handle post-login dialogs if they appear:

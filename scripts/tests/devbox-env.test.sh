@@ -424,7 +424,7 @@ EVI="${EV%/tenants/devbox/devbox.config.yaml}/infra/devbox.config.yaml"
 check "everything profile: Office and LLM on" test "$(yq '.features.office_enabled, .features.llm_enabled' "$EV" | tr '\n' ' ')" = "true true "
 check "everything profile: still has calendar and magic link" test "$(yq '.features.calendar_enabled, .features.login_methods.magic_link' "$EV" | tr '\n' ' ')" = "true true "
 check "everything profile: infra config turns the LLM on with the default model" \
-  test "$(yq '.llm.enabled, .llm.model' "$EVI" | tr '\n' ' ')" = "true llama3.2:1b "
+  test "$(yq '.llm.enabled, .llm.model' "$EVI" | tr '\n' ' ')" = "true qwen3.5:2b-q4_K_M "
 check "full profile: no LLM in the infra config" test "$(yq '.llm // "none"' "${FULL%/tenants/devbox/devbox.config.yaml}/infra/devbox.config.yaml")" = none
 check "everything profile: e2e skips nothing it deploys" \
   test "$(disabled_of everything)" = "smtp,turn,google_import,google_sso,external_mail"
@@ -470,6 +470,37 @@ check "deploy-nextcloud: public edges keep wopi_url on https://\$OFFICE_HOST" \
   grep -qF 'RICHDOCUMENTS_WOPI_URL="https://${OFFICE_HOST}"' "$REPO_ROOT/apps/deploy-nextcloud.sh"
 check "deploy_infra: the LLM on local edge only with llm.enabled" \
   grep -qF "mt_is_local_edge && [ \"\$(yq '.llm.enabled // false' \"\$MT_INFRA_CONFIG\")\" != \"true\" ]" "$REPO_ROOT/scripts/deploy_infra"
+
+# Optional host-local MCP server under .devbox/mcp/ (ctl.sh + connection.json).
+MCP_BOX="$TEST_TMP/mcp-box/.devbox"
+mkdir -p "$TEST_TMP/mcp-box" && cp -R "$DBX" "$MCP_BOX"
+yq -i '.features.llm_enabled = true' "$MCP_BOX/tenants/devbox/devbox.config.yaml"
+MCP_LOG="$TEST_TMP/mcp.log"
+mkdir -p "$MCP_BOX/mcp"
+printf '#!/usr/bin/env bash\necho "$*" >> "%s"\n' "$MCP_LOG" > "$MCP_BOX/mcp/ctl.sh"
+chmod +x "$MCP_BOX/mcp/ctl.sh"
+printf '[{"url":"http://172.29.0.1:8765/mcp","info":{"id":"devbox-demo"}}]\n' \
+  > "$MCP_BOX/mcp/connection.json"
+check "devbox: env exports the local MCP connection file" \
+  grep -qF "export MT_LLM_TOOL_SERVER_CONNECTIONS_FILE=$MCP_BOX/mcp/connection.json" \
+    <<<"$(PATH="$STUBS:$PATH" MT_DEVBOX_DIR="$MCP_BOX" "$REPO_ROOT/scripts/devbox" env 2>/dev/null)"
+mcp_run() {  # <shell snippet>
+  : > "$MCP_LOG"
+  PATH="$STUBS:$PATH" MT_DEVBOX_DIR="$MCP_BOX" bash -c "
+    source '$REPO_ROOT/scripts/devbox' env >/dev/null 2>&1
+    $1" >/dev/null 2>&1
+  cat "$MCP_LOG"
+}
+check "devbox: mcp_up starts the local MCP server" \
+  test "$(mcp_run 'mcp_up')" = "start"
+check "devbox: mcp_stop stops the local MCP server" \
+  test "$(mcp_run 'mcp_stop')" = "stop"
+check "devbox: up starts the local MCP server" \
+  grep -qF 'mcp_up' <<<"$(sed -n '/^cmd_up()/,/^}/p' "$REPO_ROOT/scripts/devbox")"
+check "devbox: down stops the local MCP server" \
+  grep -qF 'mcp_stop' <<<"$(sed -n '/^cmd_down()/,/^}/p' "$REPO_ROOT/scripts/devbox")"
+check "deploy-llm-webui: registers extra MCP connections from the devbox" \
+  grep -qF 'MT_LLM_TOOL_SERVER_CONNECTIONS_FILE' "$REPO_ROOT/apps/deploy-llm-webui.sh"
 
 # ── infra-config.sh: mail.smtp_relay host rules ───────────────────────────
 relay_of() {  # <edge or ""> <host> -> "host|port" or fails
