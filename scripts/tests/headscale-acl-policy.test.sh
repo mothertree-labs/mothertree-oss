@@ -40,6 +40,8 @@ check "full block" test "$(load 'headscale: {periscope: {box_ip: 100.64.0.50, tc
   = "100.64.0.50|[80,443,25]|[31000]"
 check "quoted ports become numbers" test "$(load 'headscale: {periscope: {box_ip: 100.64.0.50, tcp_ports: ["80", "0443"], udp_ports: []}}')" \
   = "100.64.0.50|[80,443]|[]"
+check "empty periscope key fails" fails 'headscale: {periscope: null}'
+check "scalar periscope fails"    fails 'headscale: {periscope: yes}'
 check "missing box_ip fails"      fails 'headscale: {periscope: {tcp_ports: [80], udp_ports: []}}'
 check "public box_ip fails"       fails 'headscale: {periscope: {box_ip: 1.2.3.4, tcp_ports: [80], udp_ports: []}}'
 check "missing udp_ports fails"   fails 'headscale: {periscope: {box_ip: 100.64.0.50, tcp_ports: [80]}}'

@@ -52,7 +52,11 @@ _mt_load_headscale_periscope() {
   HEADSCALE_PERISCOPE_BOX_IP=""
   HEADSCALE_PERISCOPE_TCP_PORTS=""
   HEADSCALE_PERISCOPE_UDP_PORTS=""
-  if [ "$(yq '.headscale.periscope | tag' "$infra_config")" != "!!null" ]; then
+  # Present but empty (`periscope:`) is a config error, not "no rule".
+  if [ "$(yq '(.headscale // {}) | has("periscope")' "$infra_config")" = "true" ]; then
+    if [ "$(yq '.headscale.periscope | tag' "$infra_config")" != "!!map" ]; then
+      echo "[ERROR] headscale.periscope must be a map (box_ip, tcp_ports, udp_ports); remove the key for no rule" >&2; exit 1
+    fi
     HEADSCALE_PERISCOPE_BOX_IP=$(yq '.headscale.periscope.box_ip // ""' "$infra_config")
     mt_require_mesh_ip HEADSCALE_PERISCOPE_BOX_IP "${HEADSCALE_PERISCOPE_BOX_IP:-<unset>}" "headscale.periscope.box_ip"
     for _proto in tcp udp; do
