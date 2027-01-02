@@ -39,6 +39,50 @@ mt_require_mesh_ip() {
 }
 
 # ---------------------------------------------------------------------------
+# _mt_load_headscale_periscope <infra-config> — optional headscale.periscope
+# block: the tag:periscope ACL rule (ansible/templates/headscale-acl-policy.json.j2),
+# which lets an internet-facing L4 front door (devhome) reach only the box's
+# forwarded ports. Once the block is present every key is required, and the
+# ports must match devhome_forward_tcp / devhome_forward_udp, or that forward
+# goes dark. Exports HEADSCALE_PERISCOPE_BOX_IP (empty = no rule) and
+# HEADSCALE_PERISCOPE_{TCP,UDP}_PORTS as JSON lists.
+# ---------------------------------------------------------------------------
+_mt_load_headscale_periscope() {
+  local infra_config="${1:?}" _proto _ports _p
+  HEADSCALE_PERISCOPE_BOX_IP=""
+  HEADSCALE_PERISCOPE_TCP_PORTS=""
+  HEADSCALE_PERISCOPE_UDP_PORTS=""
+  # Present but empty (`periscope:`) is a config error, not "no rule".
+  if [ "$(yq '(.headscale // {}) | has("periscope")' "$infra_config")" = "true" ]; then
+    if [ "$(yq '.headscale.periscope | tag' "$infra_config")" != "!!map" ]; then
+      echo "[ERROR] headscale.periscope must be a map (box_ip, tcp_ports, udp_ports); remove the key for no rule" >&2; exit 1
+    fi
+    HEADSCALE_PERISCOPE_BOX_IP=$(yq '.headscale.periscope.box_ip // ""' "$infra_config")
+    mt_require_mesh_ip HEADSCALE_PERISCOPE_BOX_IP "${HEADSCALE_PERISCOPE_BOX_IP:-<unset>}" "headscale.periscope.box_ip"
+    for _proto in tcp udp; do
+      if [ "$(yq ".headscale.periscope.${_proto}_ports | tag" "$infra_config")" != "!!seq" ]; then
+        echo "[ERROR] headscale.periscope.${_proto}_ports must be a list of ports (use [] for none)" >&2; exit 1
+      fi
+      # Rebuilt from the validated values (digits only), so what lands in the
+      # Ansible extra-vars as a flow list is plain numbers.
+      _ports=""
+      for _p in $(yq ".headscale.periscope.${_proto}_ports[]" "$infra_config"); do
+        if ! [[ "$_p" =~ ^[0-9]{1,5}$ ]] || [ "$_p" -lt 1 ] || [ "$_p" -gt 65535 ]; then
+          echo "[ERROR] headscale.periscope.${_proto}_ports: '$_p' is not a port" >&2; exit 1
+        fi
+        _ports="${_ports:+$_ports,}$((10#$_p))"
+      done
+      _ports="[$_ports]"
+      if [ "$_proto" = tcp ]; then HEADSCALE_PERISCOPE_TCP_PORTS=$_ports; else HEADSCALE_PERISCOPE_UDP_PORTS=$_ports; fi
+    done
+    if [ "$HEADSCALE_PERISCOPE_TCP_PORTS" = "[]" ]; then
+      echo "[ERROR] headscale.periscope.tcp_ports is empty: a periscope forwards at least 80/443" >&2; exit 1
+    fi
+  fi
+  export HEADSCALE_PERISCOPE_BOX_IP HEADSCALE_PERISCOPE_TCP_PORTS HEADSCALE_PERISCOPE_UDP_PORTS
+}
+
+# ---------------------------------------------------------------------------
 mt_load_infra_config() {
   if [ "${_MT_INFRA_CONFIG_LOADED:-}" = "1" ]; then
     return 0
@@ -207,6 +251,7 @@ _mt_infra_load_env_config() {
       *) echo "[ERROR] headscale.developer_access must be true or false, got '$HEADSCALE_DEVELOPER_ACCESS'" >&2; return 1 ;;
     esac
     export HEADSCALE_DEVELOPER_ACCESS
+    _mt_load_headscale_periscope "$infra_config"
 
     # TURN server Tailscale IP (for Ansible inventory mesh fallback)
     TURN_TAILSCALE_IP=$(yq '.turn.tailscale_ip // ""' "$infra_config")
