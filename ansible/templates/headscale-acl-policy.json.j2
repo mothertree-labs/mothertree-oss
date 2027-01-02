@@ -12,7 +12,8 @@
     "tag:ci": ["group:admins"],
     "tag:router": ["group:admins"],
     "tag:turn": ["group:admins"],
-    "tag:developer": ["group:admins"]
+    "tag:developer": ["group:admins"],
+    "tag:periscope": ["group:admins"]
   },
   "acls": [
     {"action": "accept", "src": ["tag:pgbouncer"], "dst": ["tag:postgres:5432"]},
@@ -28,6 +29,18 @@
     join with --shields-up. #}
 {% if headscale_developer_access | default(false) | bool %}
     {"action": "accept", "src": ["tag:developer"], "dst": ["tag:k8s-node:6443"{% if loki_internal_ip is defined %}, "{{ loki_internal_ip }}/32:443"{% endif %}]},
+{% endif %}
+{#- tag:periscope: an env's internet-facing L4 front door (devhome), only where
+    the env sets headscale.periscope. It may open connections to the box's
+    forwarded ports and nothing else: HAProxy's TCP forwards and the UDP media
+    DNAT. Replies are stateful, and the box's own connections to the
+    periscope's mail relay fall under tag:operator. Never tag an
+    internet-facing node tag:router: that is *:*. #}
+{% if headscale_periscope_box_ip | default('') | length > 0 %}
+    {"action": "accept", "src": ["tag:periscope"], "proto": "tcp", "dst": ["{{ headscale_periscope_box_ip }}:{{ headscale_periscope_tcp_ports | join(',') }}"]},
+{% if headscale_periscope_udp_ports | default([]) | length > 0 %}
+    {"action": "accept", "src": ["tag:periscope"], "proto": "udp", "dst": ["{{ headscale_periscope_box_ip }}:{{ headscale_periscope_udp_ports | join(',') }}"]},
+{% endif %}
 {% endif %}
     {"action": "accept", "src": ["tag:router"], "dst": ["*:*"]},
     {"action": "accept", "src": ["tag:headscale"], "dst": ["*:*"]},

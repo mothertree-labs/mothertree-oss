@@ -167,6 +167,69 @@
         state: started
         daemon_reload: "{{ _pf_dropin.changed }}"
 
+    # ── tailnet reach: exactly the forwarded ports ─────────────────────────
+    # The internet-facing node must be tag:periscope. Its ACL rule
+    # (headscale.periscope in the infra config of its Headscale, rendered by
+    # `manage_infra -e <env> --ansible --limit=headscale`) allows only the
+    # box's forwarded ports. tag:router is *:*: it would hand the whole
+    # tailnet to whoever owns this machine.
+    - name: Read tailnet tags
+      ansible.builtin.command: tailscale status --json
+      register: _ts_status
+      changed_when: false
+      check_mode: false
+
+    - name: Refuse any tag but tag:periscope
+      ansible.builtin.assert:
+        that: (_ts_status.stdout | from_json).Self.Tags | default([]) == ['tag:periscope']
+        fail_msg: >-
+          devhome-periscope has tags {{ (_ts_status.stdout | from_json).Self.Tags | default([]) }}
+          and must have only tag:periscope. First render the ACL with its
+          headscale.periscope rule, then retag the node on its Headscale:
+          headscale nodes tag -i <id> -t tag:periscope
+
+    # Tailscale drops a packet the ACL forbids, so the connection times out.
+    # A permitted port with nothing listening is refused instead, which still
+    # proves the rule (the box may not have its cluster yet). The box's SSH and
+    # k3s API stand in for "everything else".
+    - name: Probe the box over the tailnet
+      ansible.builtin.command:
+        argv: >-
+          {{ ['python3', '-c', _probe_py, box_tailscale_ip]
+             + (devhome_forward_tcp | map(attribute='port') | map('string')
+                | map('regex_replace', '$', '=reach') | list)
+             + ['22=blocked', '6443=blocked'] }}
+      vars:
+        _probe_py: |
+          import socket, sys
+          host, bad = sys.argv[1], []
+          for item in sys.argv[2:]:
+              port, want = item.split("=")
+              s = socket.socket()
+              s.settimeout(5)
+              try:
+                  s.connect((host, int(port)))
+                  got = "reach"
+              except ConnectionRefusedError:
+                  got = "reach"
+              except (socket.timeout, TimeoutError):
+                  got = "blocked"
+              except OSError as e:
+                  got = "error: %s" % e
+              finally:
+                  s.close()
+              print("%s:%s %s (want %s)" % (host, port, got, want))
+              if got != want:
+                  bad.append(port)
+          sys.exit(1 if bad else 0)
+      register: _probe
+      changed_when: false
+      check_mode: false
+
+    - name: Show the probe
+      ansible.builtin.debug:
+        var: _probe.stdout_lines
+
     # Every origin daily at periscope_updates_window (HH:MM Pacific, private
     # ansible-vars.yml), with a reboot when required. Public dev ingress and
     # the outbound mail relay drop for the reboot, and briefly when

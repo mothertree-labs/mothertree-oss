@@ -63,7 +63,9 @@ platform repo, like `ci/ansible-vars.yml`): `inventory.yml`, `ci-inventory.yml`,
 `ansible-vars.yml`, `ci-ansible-vars.yml` and `terraform.tfvars`.
 `ansible-vars.yml` holds single-use Headscale pre-auth keys (mint tagged ones
 through the Headscale API: box `tag:k8s-node`+`tag:operator`, PG `tag:postgres`,
-CI `tag:ci`), the forwarded ports and the box's base-OS settings.
+CI `tag:ci`, periscope `tag:periscope`), the forwarded ports and the box's
+base-OS settings. Never give the periscope `tag:router`: the ACL grants that
+tag `*:*`, so the one internet-facing machine would reach the whole tailnet.
 
 The operator machine only needs SSH to the box on the LAN. Everything else is
 reached through it: the VM-like containers on its docker network, and the
@@ -81,8 +83,13 @@ periscope on its tailnet address (the periscope's public SSH is limited to
    netplan apply drops the LAN for up to ~90 s while DHCP/ARP settle.
 3. **Box, first pass:** `ansible-playbook -i … devhome/ansible/box.yml`. It
    joins the tailnet and prints the box's tailnet IP. Set `box_tailscale_ip`.
-4. **Periscope:** `ansible-playbook -i … devhome/ansible/periscope.yml`
-   (HAProxy, UDP DNAT and the mail relay, all aimed at `box_tailscale_ip`).
+4. **Periscope:** first give its Headscale the `tag:periscope` rule: set
+   `headscale.periscope` (the box's tailnet IP and the forwarded ports) in that
+   env's infra config and run `manage_infra -e <env> --ansible --limit=headscale`.
+   Then run `ansible-playbook -i … devhome/ansible/periscope.yml` (HAProxy, UDP
+   DNAT and the mail relay, all aimed at `box_tailscale_ip`). It fails unless
+   the node's only tag is `tag:periscope`, and it probes the box: the forwarded
+   TCP ports must be reachable and SSH and 6443 must not be.
 5. **Box, second pass:** run `box.yml` again. It creates the k3d cluster, HAProxy,
    dnsmasq and the VM-like containers. HAProxy accepts PROXY headers on the
    tailnet address only from `periscope_tailscale_ip`. Copy
@@ -104,8 +111,12 @@ periscope on its tailnet address (the periscope's public SSH is limited to
 
 ## Ports
 
-Each tenant's Stalwart and JVB ports must be listed in **three places**:
+Each tenant's Stalwart and JVB ports must be listed in **four places**:
 * `devhome_forward_tcp` / `devhome_forward_udp` (Ansible);
+* `headscale.periscope.tcp_ports` / `udp_ports` in the infra config of the
+  Headscale devhome uses (the `tag:periscope` ACL rule). A port that is
+  missing there is dropped on the tailnet. `periscope.yml` catches a missing
+  TCP port but not a missing UDP one;
 * `mail_tcp_ports` / `media_udp_ports` (Terraform firewall);
 * the k3d port publishes, which are fixed when the cluster is created.
   Adding a tenant later means recreating the k3d cluster.

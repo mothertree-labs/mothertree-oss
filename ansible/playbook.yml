@@ -747,6 +747,11 @@
         owner: headscale
         group: headscale
         mode: '0600'
+        # A policy Headscale rejects would stop it at the restart below and
+        # take the tailnet's control plane down. A running server checks the
+        # candidate over gRPC first. A fresh install has no server to ask, and
+        # its first start surfaces the error instead.
+        validate: sh -c '! systemctl is-active --quiet headscale || headscale policy check --file %s'
       notify: restart headscale
 
     # -------------------------------------------------------------------
